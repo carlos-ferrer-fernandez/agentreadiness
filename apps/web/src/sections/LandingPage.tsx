@@ -105,6 +105,7 @@ function AuditForm({ id, buttonLabel = 'Audit Your Docs' }: {
         optimizationProgress: data.optimization_progress || 0,
         optimizationStage: data.optimization_stage || null,
         optimizationMetadata: data.optimization_metadata || null,
+        reportData: data.report_data || null,
         createdAt: data.created_at,
       })
       navigate('/assessment')
@@ -378,7 +379,7 @@ export function LandingPage() {
               {
                 step: '3',
                 title: 'Get your scorecard',
-                body: 'Instant RED/ORANGE/GREEN results. Unlock the full report ($99) for evidence and fix recommendations.',
+                body: 'Instant RED/ORANGE/GREEN results. Unlock the full report ($299) for evidence, AI agent simulation, page rewrites, and a remediation roadmap.',
               },
             ].map((item, i) => (
               <FadeIn key={item.step} delay={i * 0.1}>
@@ -473,23 +474,35 @@ export function LandingPage() {
                   Recommended
                 </div>
                 <h3 className="font-semibold text-[17px] mb-1">Full Report</h3>
-                <p className="text-sm text-[#71717A] mb-5">Evidence + fix recommendations</p>
+                <p className="text-sm text-[#71717A] mb-5">Evidence, rewrites, AI simulation</p>
                 <div className="mb-6">
-                  <span className="text-3xl font-serif">$99</span>
+                  <span className="text-3xl font-serif">$299</span>
                   <span className="text-sm text-[#71717A] ml-1">one-time</span>
                 </div>
                 <ul className="space-y-2.5 text-sm text-[#71717A]">
                   <li className="flex items-start gap-2">
                     <Check className="w-4 h-4 text-[#1A7A4C] mt-0.5 flex-shrink-0" />
-                    Per-rule evidence (exact URLs + snippets)
+                    AI agent simulation: see what agents get wrong
                   </li>
                   <li className="flex items-start gap-2">
                     <Check className="w-4 h-4 text-[#1A7A4C] mt-0.5 flex-shrink-0" />
-                    Actionable fix recommendations
+                    3 fully rewritten pages, copy-paste ready
                   </li>
                   <li className="flex items-start gap-2">
                     <Check className="w-4 h-4 text-[#1A7A4C] mt-0.5 flex-shrink-0" />
-                    Priority matrix + confidence scores
+                    Score projection + competitive benchmarks
+                  </li>
+                  <li className="flex items-start gap-2">
+                    <Check className="w-4 h-4 text-[#1A7A4C] mt-0.5 flex-shrink-0" />
+                    Coverage heatmap: pages × rules at a glance
+                  </li>
+                  <li className="flex items-start gap-2">
+                    <Check className="w-4 h-4 text-[#1A7A4C] mt-0.5 flex-shrink-0" />
+                    Before/after fixes + remediation roadmap
+                  </li>
+                  <li className="flex items-start gap-2">
+                    <Check className="w-4 h-4 text-[#1A7A4C] mt-0.5 flex-shrink-0" />
+                    Impact quantification for stakeholders
                   </li>
                 </ul>
                 <p className="text-xs text-[#A1A1AA] mt-5">

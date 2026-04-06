@@ -26,7 +26,7 @@ SEED_AUDITS = [
         "query_count": 10,
         "pass_rate": 0.6,
         "avg_latency_ms": 0,
-        "estimated_price_eur": 99,
+        "estimated_price_eur": 253,
         "components": {
             "self_contained": 90,
             "clear_headings": 85,
@@ -165,7 +165,7 @@ SEED_AUDITS = [
         "query_count": 10,
         "pass_rate": 0.4,
         "avg_latency_ms": 0,
-        "estimated_price_eur": 99,
+        "estimated_price_eur": 253,
         "components": {
             "self_contained": 70,
             "clear_headings": 65,
@@ -209,7 +209,7 @@ SEED_AUDITS = [
         "query_count": 10,
         "pass_rate": 0.5,
         "avg_latency_ms": 0,
-        "estimated_price_eur": 99,
+        "estimated_price_eur": 253,
         "components": {
             "self_contained": 85, "clear_headings": 80, "structured_params": 75,
             "runnable_examples": 78, "explicit_prerequisites": 70, "error_handling": 65,
@@ -246,7 +246,7 @@ SEED_AUDITS = [
         "query_count": 10,
         "pass_rate": 0.3,
         "avg_latency_ms": 0,
-        "estimated_price_eur": 99,
+        "estimated_price_eur": 253,
         "components": {
             "self_contained": 65, "clear_headings": 60, "structured_params": 70,
             "runnable_examples": 55, "explicit_prerequisites": 50, "error_handling": 45,

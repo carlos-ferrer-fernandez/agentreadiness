@@ -2,8 +2,9 @@
 Payments Router
 
 Stripe integration for handling payments.
-After successful payment, triggers the documentation optimization pipeline
-to generate the customer's optimized docs (ZIP download).
+After successful payment, triggers the audit report pipeline
+to generate a deep, LLM-powered audit report with per-page findings,
+before/after examples, and a priority matrix.
 """
 
 from fastapi import APIRouter, HTTPException, Request, Header, Depends, BackgroundTasks
@@ -81,10 +82,11 @@ async def create_checkout_session(
                 "price_data": {
                     "currency": "eur",
                     "product_data": {
-                        "name": "Optimized Documentation",
+                        "name": "Full Audit Report",
                         "description": (
-                            f"AI-optimized documentation for {assessment.site_name} "
-                            f"({assessment.page_count} pages) — ready to deploy"
+                            f"Deep agent-readiness audit for {assessment.site_name} "
+                            f"({assessment.page_count} pages) — per-page findings, "
+                            f"before/after fixes, priority matrix"
                         ),
                     },
                     "unit_amount": amount_cents,
@@ -136,16 +138,16 @@ async def verify_payment(
                 assessment = result.scalar_one_or_none()
                 if assessment:
                     assessment.has_paid = True
-                    assessment.paid_plan = "optimized_docs"
+                    assessment.paid_plan = "audit_report"
                     assessment.stripe_session_id = session_id
                     assessment.optimization_status = "queued"
                     await db.commit()  # Commit BEFORE background task starts
 
-                    logger.info(f"Payment verified for {assessment_id}, triggering optimization")
+                    logger.info(f"Payment verified for {assessment_id}, triggering report generation")
 
-                    # Trigger optimization in background
+                    # Trigger report generation in background
                     background_tasks.add_task(
-                        _run_optimization_pipeline,
+                        _run_report_pipeline,
                         assessment_id,
                         assessment.url,
                     )
@@ -201,17 +203,17 @@ async def stripe_webhook(
             assessment = result.scalar_one_or_none()
             if assessment and not assessment.has_paid:
                 assessment.has_paid = True
-                assessment.paid_plan = "optimized_docs"
+                assessment.paid_plan = "audit_report"
                 assessment.stripe_session_id = session.get("id")
                 assessment.optimization_status = "queued"
                 await db.commit()  # Commit BEFORE background task starts
 
                 background_tasks.add_task(
-                    _run_optimization_pipeline,
+                    _run_report_pipeline,
                     assessment_id,
                     assessment.url,
                 )
-                logger.info(f"Optimization queued for assessment {assessment_id}")
+                logger.info(f"Report generation queued for assessment {assessment_id}")
 
     elif event["type"] == "payment_intent.payment_failed":
         payment_intent = event["data"]["object"]
@@ -230,35 +232,22 @@ async def get_stripe_config():
     }
 
 
-async def _run_optimization_pipeline(assessment_id: str, url: str):
+async def _run_report_pipeline(assessment_id: str, url: str):
     """
-    Run the full documentation optimization pipeline in background.
+    Run the full audit report pipeline in background.
 
-    Uses its own DB session since this runs outside the request lifecycle.
-    Applies all 20 agent-readiness rules to every page, generates a ZIP,
-    and stores it at a persistent path (not /tmp).
+    Re-crawls the site (up to 20 pages for paid tier), then uses GPT-4o-mini
+    to produce per-page, per-rule findings with before/after fix examples.
+    Stores the report as JSON in the assessment's report_data column.
     """
     import os
-    from pathlib import Path
-    from services.optimizer.document_optimizer import DocumentationOptimizer
+    import asyncio
+    from services.crawler.crawler import DocumentationCrawler
+    from services.evaluator.rule_analyzer import AgentReadinessAnalyzer
+    from services.report_generator import generate_audit_report
 
-    logger.info(f"=== OPTIMIZATION PIPELINE STARTED for {assessment_id} ===")
-    logger.info(f"URL to optimize: {url}")
-
-    # Validate OpenAI key before starting expensive work
-    openai_key = os.getenv("OPENAI_API_KEY", "")
-    if not openai_key or openai_key == "sk-your-openai-key":
-        logger.error(f"Optimization aborted for {assessment_id}: OPENAI_API_KEY not configured")
-        async with async_session_factory() as db:
-            result = await db.execute(
-                select(Assessment).where(Assessment.id == assessment_id)
-            )
-            assessment = result.scalar_one_or_none()
-            if assessment:
-                assessment.optimization_status = "failed"
-                assessment.optimization_error = "Service configuration error. Please contact support."
-                await db.commit()
-        return
+    logger.info(f"=== REPORT PIPELINE STARTED for {assessment_id} ===")
+    logger.info(f"URL to analyze: {url}")
 
     async with async_session_factory() as db:
         try:
@@ -273,9 +262,6 @@ async def _run_optimization_pipeline(assessment_id: str, url: str):
             assessment.optimization_status = "running"
             assessment.optimization_started_at = datetime.now(timezone.utc)
             await db.commit()
-
-            # No config needed — optimizer always applies all 20 rules
-            optimizer = DocumentationOptimizer()
 
             async def progress_callback(stage: str, progress: float):
                 """Update DB with real-time progress so frontend can poll."""
@@ -292,27 +278,41 @@ async def _run_optimization_pipeline(assessment_id: str, url: str):
                 except Exception:
                     pass  # Progress updates are best-effort
 
-            # 10-minute timeout: if the process hangs, mark as failed
-            # instead of staying "running" forever
-            import asyncio
-            docs, metadata = await asyncio.wait_for(
-                optimizer.optimize_documentation(url, progress_callback=progress_callback),
-                timeout=600,  # 10 minutes max
-            )
-            # Serialize optimized docs to JSON for DB storage
-            # (Render has ephemeral disk — files are lost on redeploy)
-            docs_json = [
-                {
-                    "original_url": doc.original_url,
-                    "title": doc.title,
-                    "optimized_content": doc.optimized_content,
-                    "improvements": doc.improvements,
-                    "file_name": doc.file_name,
-                }
-                for doc in docs
-            ]
+            # Step 1: Re-crawl with higher page limit for paid tier
+            await progress_callback("Crawling documentation (paid tier)...", 0.02)
+            async with DocumentationCrawler(
+                start_url=url,
+                max_pages=20,
+                delay=0.3,
+            ) as crawler:
+                pages = await asyncio.wait_for(crawler.crawl(), timeout=120)
 
-            # Update assessment with results
+            if not pages:
+                raise Exception("Could not crawl the documentation URL")
+
+            # Step 2: Re-run the analyzer on expanded page set
+            await progress_callback("Running rule analysis...", 0.08)
+            analyzer = AgentReadinessAnalyzer()
+            analysis = analyzer.analyze(pages)
+            rule_results = [r.to_dict() for r in analysis.rule_results]
+
+            # Step 3: Generate the deep audit report (LLM-powered)
+            report = await asyncio.wait_for(
+                generate_audit_report(
+                    rule_results=rule_results,
+                    pages=pages,
+                    site_name=assessment.site_name,
+                    site_url=url,
+                    overall_score=analysis.overall_score,
+                    grade=analysis.grade,
+                    progress_callback=progress_callback,
+                ),
+                timeout=480,  # 8 minutes max for LLM calls
+            )
+
+            report_dict = report.to_dict()
+
+            # Step 4: Store report and update assessment
             result = await db.execute(
                 select(Assessment).where(Assessment.id == assessment_id)
             )
@@ -321,15 +321,30 @@ async def _run_optimization_pipeline(assessment_id: str, url: str):
                 assessment.optimization_status = "complete"
                 assessment.optimization_progress = 1.0
                 assessment.optimization_stage = "complete"
-                assessment.optimization_docs = docs_json
-                assessment.optimization_metadata = metadata
+                assessment.report_data = report_dict
+                assessment.optimization_metadata = {
+                    "pages_analyzed": report.pages_analyzed,
+                    "rules_evaluated": report.rules_evaluated,
+                    "priority_items": len(report.priority_matrix),
+                    "total_findings": sum(
+                        len(rr.page_findings) for rr in report.rule_reports
+                    ),
+                }
                 assessment.optimization_completed_at = datetime.now(timezone.utc)
+                # Update scores from expanded crawl
+                assessment.score = analysis.overall_score
+                assessment.grade = analysis.grade
+                assessment.rule_results = rule_results
+                assessment.page_count = len(pages)
                 await db.commit()
 
-            logger.info(f"=== OPTIMIZATION COMPLETE for {assessment_id}: {len(docs)} pages optimized ===")
+            logger.info(
+                f"=== REPORT COMPLETE for {assessment_id}: "
+                f"{len(pages)} pages, {len(report.rule_reports)} rules ==="
+            )
 
         except Exception as e:
-            logger.error(f"=== OPTIMIZATION FAILED for {assessment_id}: {e} ===", exc_info=True)
+            logger.error(f"=== REPORT FAILED for {assessment_id}: {e} ===", exc_info=True)
             try:
                 result = await db.execute(
                     select(Assessment).where(Assessment.id == assessment_id)
@@ -341,3 +356,7 @@ async def _run_optimization_pipeline(assessment_id: str, url: str):
                     await db.commit()
             except Exception:
                 logger.error(f"Failed to update error status for {assessment_id}")
+
+
+# Keep old name as alias for backward compat (promo code handler references it)
+_run_optimization_pipeline = _run_report_pipeline

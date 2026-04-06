@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
+import type { AuditReportData } from '@/lib/api'
 
 export interface RuleResult {
   rule_id: number
@@ -45,6 +46,7 @@ export interface AssessmentResult {
   optimizationProgress: number
   optimizationStage: string | null
   optimizationMetadata: Record<string, any> | null
+  reportData: AuditReportData | null
   createdAt: string
 }
 
@@ -73,6 +75,7 @@ interface AssessmentState {
   // Optimization actions
   setOptimizationStatus: (status: string, progress?: number, stage?: string) => void
   setOptimizationComplete: (metadata: Record<string, any>) => void
+  setReportData: (reportData: AuditReportData) => void
 }
 
 export const useAssessmentStore = create<AssessmentState>()(
@@ -154,6 +157,18 @@ export const useAssessmentStore = create<AssessmentState>()(
               optimizationProgress: 1,
               optimizationStage: 'complete',
               optimizationMetadata: metadata,
+            },
+          })
+        }
+      },
+
+      setReportData: (reportData) => {
+        const current = get().currentAssessment
+        if (current) {
+          set({
+            currentAssessment: {
+              ...current,
+              reportData,
             },
           })
         }

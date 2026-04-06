@@ -204,6 +204,126 @@ export interface RuleResult {
   finding?: string
 }
 
+export interface PageFinding {
+  page_url: string
+  page_title: string
+  issue: string
+  excerpt: string
+  fix: string
+  before: string
+  after: string
+  effort: string
+}
+
+export interface RuleReport {
+  rule_id: number
+  rule_name: string
+  score: number
+  status_color: 'RED' | 'ORANGE' | 'GREEN' | 'GRAY'
+  executive_summary: string
+  fix_priority: number
+  estimated_total_effort: string
+  page_findings: PageFinding[]
+}
+
+export interface AgentSimResult {
+  question: string
+  agent_answer: string
+  accuracy: 'correct' | 'partial' | 'incorrect' | 'hallucination'
+  problems: string
+  source_pages: string[]
+  fix_suggestion: string
+}
+
+export interface RewrittenPage {
+  page_url: string
+  page_title: string
+  original_excerpt: string
+  rewritten_content: string
+  changes_summary: string[]
+  rules_addressed: string[]
+}
+
+export interface RemediationTask {
+  rule: string
+  page_url: string
+  action: string
+  effort: string
+}
+
+export interface RemediationPhase {
+  phase: number
+  title: string
+  effort: string
+  tasks: RemediationTask[]
+}
+
+export interface ScoreProjection {
+  current_score: number
+  after_red_fixes: number
+  after_all_fixes: number
+  current_grade: string
+  projected_grade: string
+  points_recoverable: number
+}
+
+export interface RuleBenchmark {
+  rule_id: number
+  rule_name: string
+  score: number
+  benchmark_score: number
+  percentile: string
+  delta: number
+}
+
+export interface CoverageCell {
+  page_url: string
+  page_title: string
+  rule_id: number
+  rule_name: string
+  status: 'pass' | 'fail' | 'partial' | 'not_applicable'
+}
+
+export interface ImpactSummary {
+  unreliable_query_pct: number
+  critical_page_count: number
+  total_page_count: number
+  agent_confidence: string
+  agent_confidence_description: string
+  total_findings: number
+  total_fix_effort_hours: number
+  red_rule_count: number
+  recommendation: string
+}
+
+export interface AuditReportData {
+  site_name: string
+  site_url: string
+  generated_at: string
+  overall_score: number
+  grade: string
+  executive_summary: string
+  priority_matrix: Array<{
+    priority: number
+    rule: string
+    score: number
+    severity: string
+    effort: string
+    finding_count: number
+    summary: string
+  }>
+  rule_reports: RuleReport[]
+  agent_simulation: AgentSimResult[]
+  rewritten_pages: RewrittenPage[]
+  remediation_roadmap: RemediationPhase[]
+  score_projection: ScoreProjection | null
+  competitive_benchmarks: RuleBenchmark[]
+  coverage_heatmap: CoverageCell[]
+  impact_summary: ImpactSummary | null
+  pages_analyzed: number
+  rules_evaluated: number
+}
+
 export interface AssessmentResult {
   id: string
   url: string
@@ -224,6 +344,7 @@ export interface AssessmentResult {
   optimization_progress: number
   optimization_stage: string | null
   optimization_metadata: Record<string, any> | null
+  report_data: AuditReportData | null
   created_at: string
 }
 

@@ -222,7 +222,7 @@ class Assessment(Base):
     avg_latency_ms: Mapped[int] = mapped_column(Integer, default=0)
     page_count: Mapped[int] = mapped_column(Integer, default=0)
     top_issues: Mapped[list] = mapped_column(JSON, default=list)
-    estimated_price_eur: Mapped[int] = mapped_column(Integer, default=84)
+    estimated_price_eur: Mapped[int] = mapped_column(Integer, default=253)
     has_paid: Mapped[bool] = mapped_column(Boolean, default=False)
     paid_plan: Mapped[str | None] = mapped_column(String(20), nullable=True)
     stripe_session_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
@@ -237,6 +237,9 @@ class Assessment(Base):
     optimization_metadata: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     optimization_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     optimization_completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    # Audit report data (paid product: $99 deep analysis)
+    report_data: Mapped[dict | None] = mapped_column(JSON, nullable=True)
 
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 

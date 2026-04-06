@@ -54,12 +54,12 @@ class Settings(BaseSettings):
     pricing_base_cost: float = 3.0        # Fixed overhead: assessment scan, server, Stripe fees
     pricing_per_page_cost: float = 0.08   # Per-page optimization ($0.06 actual + buffer)
     pricing_margin_multiplier: float = 3.0  # 3x margin on API costs
-    pricing_min_eur: int = 84              # Flat price (€84 / $99 USD)
-    pricing_max_eur: int = 84              # Flat price — no tiers, no complexity
+    pricing_min_eur: int = 253             # Flat price (€253 / $299 USD)
+    pricing_max_eur: int = 253             # Flat price — no tiers, no complexity
 
     # Crawler
-    # 10 pages keeps optimization under ~8 min on free tier (512MB RAM).
-    # At $0.08/page GPT-4o cost, 10 pages = $3.80 → 22x margin on €84.
+    # 20 pages for paid tier. At ~$0.15/page GPT-4o-mini cost (simulation + rewrites),
+    # 20 pages = $3.00 → 56x margin on €169.
     # Override via MAX_CRAWL_PAGES env var to serve larger sites.
     max_crawl_pages: int = 10
     crawl_delay_seconds: float = 0.3

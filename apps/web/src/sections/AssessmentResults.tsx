@@ -13,9 +13,7 @@ import {
   Gift,
   AlertTriangle,
   ArrowRight,
-  Download,
   Loader2,
-  Package,
   XCircle,
   AlertCircle,
   Check,
@@ -24,6 +22,9 @@ import {
   Eye,
   EyeOff,
   Info,
+  FileText,
+  Target,
+  Wrench,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -63,11 +64,13 @@ function RuleStatusBadge({ color }: { color: string }) {
 }
 
 const deliverableFeatures = [
-  'Per-rule evidence: exact URLs and content snippets that fail each rule',
-  'Actionable recommendations for every rule',
-  'Priority matrix: fix RED issues first, then ORANGE',
-  'Confidence scores showing how reliable each finding is',
-  'Exportable audit report you can share with your team',
+  'AI agent simulation: see exactly what agents get wrong about your product',
+  '3 fully rewritten pages, copy-paste ready to deploy',
+  'Score projection: see your score after fixes (e.g. 62 → 87)',
+  'Competitive benchmarks: how you rank vs Stripe, Twilio, Vercel',
+  'Coverage heatmap: which pages fail which rules at a glance',
+  'Before/after fix examples for every finding',
+  'Week-by-week remediation roadmap with effort estimates',
 ]
 
 export function AssessmentResults() {
@@ -103,6 +106,16 @@ export function AssessmentResults() {
         const res = await assessmentsApi.getOptimizationStatus(currentAssessment.id)
         const data = res.data
         if (data.status === 'complete') {
+          // Fetch the full assessment to get report_data
+          try {
+            const fullRes = await assessmentsApi.get(currentAssessment.id)
+            const fullData = fullRes.data
+            if (fullData.report_data) {
+              useAssessmentStore.getState().setReportData(fullData.report_data)
+            }
+          } catch {
+            // Non-critical: report data will load on next page visit
+          }
           setOptimizationComplete(data.metadata || {})
           if (pollingRef.current) clearInterval(pollingRef.current)
         } else if (data.status === 'failed') {
@@ -228,11 +241,6 @@ export function AssessmentResults() {
     }
   }
 
-  const handleDownload = () => {
-    if (!currentAssessment) return
-    window.open(assessmentsApi.getDownloadUrl(currentAssessment.id), '_blank')
-  }
-
   const {
     score,
     grade,
@@ -244,6 +252,7 @@ export function AssessmentResults() {
     optimizationStatus,
     optimizationProgress,
     optimizationMetadata,
+    reportData,
   } = currentAssessment
 
   const rules = ruleResults || []
@@ -324,29 +333,25 @@ export function AssessmentResults() {
           </motion.div>
         )}
 
-        {/* Download Ready Banner */}
+        {/* Report Ready Banner */}
         {isOptimizationDone && (
           <motion.div
             initial={{ opacity: 0, y: -10 }}
             animate={{ opacity: 1, y: 0 }}
             className="mb-8 p-6 rounded-lg border border-green-500/30 bg-green-500/5"
           >
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-full bg-green-100 flex items-center justify-center">
-                  <Package className="w-5 h-5 text-green-600" />
-                </div>
-                <div>
-                  <p className="font-medium text-green-900">Your full audit report is ready!</p>
-                  <p className="text-sm text-muted-foreground">
-                    {optimizationMetadata?.pages_optimized || pageCount} pages audited with detailed evidence and recommendations.
-                  </p>
-                </div>
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-full bg-green-100 flex items-center justify-center">
+                <FileText className="w-5 h-5 text-green-600" />
               </div>
-              <Button onClick={handleDownload} className="bg-green-600 hover:bg-green-700">
-                <Download className="w-4 h-4 mr-2" />
-                Download Report
-              </Button>
+              <div>
+                <p className="font-medium text-green-900">Your full audit report is ready</p>
+                <p className="text-sm text-muted-foreground">
+                  {optimizationMetadata?.pages_analyzed || pageCount} pages analyzed
+                  {optimizationMetadata?.total_findings ? ` · ${optimizationMetadata.total_findings} findings` : ''}
+                  {optimizationMetadata?.priority_items ? ` · ${optimizationMetadata.priority_items} priority fixes` : ''}
+                </p>
+              </div>
             </div>
           </motion.div>
         )}
@@ -417,7 +422,7 @@ export function AssessmentResults() {
                 size="sm"
                 onClick={() => useAssessmentStore.getState().showPaywallModal()}
               >
-                Unlock Full Report · $99
+                Unlock Full Report · $299
               </Button>
             </div>
           </motion.div>
@@ -688,6 +693,654 @@ export function AssessmentResults() {
               </CardContent>
             </Card>
 
+            {/* ===== FULL AUDIT REPORT (paid) ===== */}
+            {hasPaid && reportData && (
+              <>
+                {/* Executive Summary */}
+                <Card>
+                  <CardHeader>
+                    <CardTitle className="flex items-center gap-2">
+                      <FileText className="w-5 h-5" />
+                      Executive Summary
+                    </CardTitle>
+                  </CardHeader>
+                  <CardContent>
+                    <p className="text-sm leading-relaxed text-muted-foreground">
+                      {reportData.executive_summary}
+                    </p>
+                    <div className="mt-4 grid grid-cols-3 gap-4">
+                      <div className="text-center p-3 bg-muted rounded-lg">
+                        <div className="text-2xl font-bold">{reportData.pages_analyzed}</div>
+                        <div className="text-xs text-muted-foreground">Pages Analyzed</div>
+                      </div>
+                      <div className="text-center p-3 bg-muted rounded-lg">
+                        <div className="text-2xl font-bold">{reportData.rules_evaluated}</div>
+                        <div className="text-xs text-muted-foreground">Rules Evaluated</div>
+                      </div>
+                      <div className="text-center p-3 bg-muted rounded-lg">
+                        <div className="text-2xl font-bold">
+                          {reportData.rule_reports.reduce((sum, r) => sum + r.page_findings.length, 0)}
+                        </div>
+                        <div className="text-xs text-muted-foreground">Specific Findings</div>
+                      </div>
+                    </div>
+                  </CardContent>
+                </Card>
+
+                {/* ===== IMPACT SUMMARY ===== */}
+                {reportData.impact_summary && (
+                  <Card className="border-red-200 bg-red-50/30">
+                    <CardHeader>
+                      <CardTitle className="flex items-center gap-2 text-base">
+                        <AlertTriangle className="w-5 h-5 text-red-500" />
+                        AI Reliability Impact
+                      </CardTitle>
+                    </CardHeader>
+                    <CardContent>
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 mb-4">
+                        <div className="text-center p-3 bg-white rounded-lg border">
+                          <div className="text-2xl font-bold text-red-600">
+                            ~{reportData.impact_summary.unreliable_query_pct}%
+                          </div>
+                          <div className="text-xs text-muted-foreground">Unreliable AI Responses</div>
+                        </div>
+                        <div className="text-center p-3 bg-white rounded-lg border">
+                          <div className="text-2xl font-bold text-orange-600">
+                            {reportData.impact_summary.critical_page_count}
+                          </div>
+                          <div className="text-xs text-muted-foreground">Pages with Critical Gaps</div>
+                        </div>
+                        <div className="text-center p-3 bg-white rounded-lg border">
+                          <div className="text-2xl font-bold">
+                            {reportData.impact_summary.total_findings}
+                          </div>
+                          <div className="text-xs text-muted-foreground">Issues Found</div>
+                        </div>
+                        <div className="text-center p-3 bg-white rounded-lg border">
+                          <div className="text-2xl font-bold text-blue-600">
+                            ~{reportData.impact_summary.total_fix_effort_hours}h
+                          </div>
+                          <div className="text-xs text-muted-foreground">To Fix Everything</div>
+                        </div>
+                      </div>
+                      <p className="text-sm text-muted-foreground">
+                        {reportData.impact_summary.agent_confidence_description}.{' '}
+                        {reportData.impact_summary.recommendation}
+                      </p>
+                    </CardContent>
+                  </Card>
+                )}
+
+                {/* ===== SCORE PROJECTION ===== */}
+                {reportData.score_projection && reportData.score_projection.points_recoverable > 0 && (
+                  <Card>
+                    <CardHeader>
+                      <CardTitle className="flex items-center gap-2 text-base">
+                        <ArrowRight className="w-5 h-5" />
+                        Score Projection
+                      </CardTitle>
+                      <p className="text-sm text-muted-foreground">
+                        Your projected score after implementing fixes
+                      </p>
+                    </CardHeader>
+                    <CardContent>
+                      <div className="flex items-center gap-4">
+                        {/* Current */}
+                        <div className="text-center flex-1">
+                          <div className={cn(
+                            "text-3xl font-bold",
+                            reportData.score_projection.current_score >= 80 ? "text-green-600" :
+                            reportData.score_projection.current_score >= 60 ? "text-yellow-600" : "text-red-600"
+                          )}>
+                            {reportData.score_projection.current_score}
+                          </div>
+                          <div className="text-xs text-muted-foreground">Current ({reportData.score_projection.current_grade})</div>
+                        </div>
+
+                        <ArrowRight className="w-5 h-5 text-muted-foreground flex-shrink-0" />
+
+                        {/* After RED fixes */}
+                        <div className="text-center flex-1">
+                          <div className={cn(
+                            "text-3xl font-bold",
+                            reportData.score_projection.after_red_fixes >= 80 ? "text-green-600" :
+                            reportData.score_projection.after_red_fixes >= 60 ? "text-yellow-600" : "text-red-600"
+                          )}>
+                            {reportData.score_projection.after_red_fixes}
+                          </div>
+                          <div className="text-xs text-muted-foreground">After RED Fixes</div>
+                        </div>
+
+                        <ArrowRight className="w-5 h-5 text-muted-foreground flex-shrink-0" />
+
+                        {/* After all fixes */}
+                        <div className="text-center flex-1">
+                          <div className="text-3xl font-bold text-green-600">
+                            {reportData.score_projection.after_all_fixes}
+                          </div>
+                          <div className="text-xs text-muted-foreground">After All Fixes ({reportData.score_projection.projected_grade})</div>
+                        </div>
+                      </div>
+
+                      <div className="mt-4 p-3 bg-green-50 border border-green-100 rounded-lg text-center">
+                        <p className="text-sm text-green-800">
+                          <span className="font-bold">+{reportData.score_projection.points_recoverable} points</span> recoverable.
+                          Grade improvement: {reportData.score_projection.current_grade} → {reportData.score_projection.projected_grade}
+                        </p>
+                      </div>
+                    </CardContent>
+                  </Card>
+                )}
+
+                {/* ===== COMPETITIVE BENCHMARKS ===== */}
+                {reportData.competitive_benchmarks && reportData.competitive_benchmarks.length > 0 && (
+                  <Card>
+                    <CardHeader>
+                      <CardTitle className="flex items-center gap-2 text-base">
+                        <Target className="w-5 h-5" />
+                        Competitive Benchmarks
+                      </CardTitle>
+                      <p className="text-sm text-muted-foreground">
+                        How your documentation compares to industry standards for each rule
+                      </p>
+                    </CardHeader>
+                    <CardContent>
+                      <div className="space-y-2">
+                        {reportData.competitive_benchmarks.map(bench => {
+                          const isAbove = bench.delta >= 0
+                          return (
+                            <div key={bench.rule_id} className="flex items-center gap-3 p-2 rounded-lg hover:bg-muted/50">
+                              <div className="w-8 text-right">
+                                <span className={cn(
+                                  "text-sm font-bold",
+                                  bench.score >= 80 ? "text-green-600" :
+                                  bench.score >= 60 ? "text-yellow-600" : "text-red-600"
+                                )}>
+                                  {bench.score}
+                                </span>
+                              </div>
+
+                              {/* Bar visualization */}
+                              <div className="flex-1">
+                                <div className="flex items-center justify-between mb-1">
+                                  <span className="text-xs font-medium truncate">{bench.rule_name}</span>
+                                  <span className={cn(
+                                    "text-xs font-medium",
+                                    isAbove ? "text-green-600" : "text-red-600"
+                                  )}>
+                                    {isAbove ? '+' : ''}{bench.delta} vs avg
+                                  </span>
+                                </div>
+                                <div className="relative h-2 bg-muted rounded-full overflow-hidden">
+                                  <div
+                                    className={cn(
+                                      "absolute h-full rounded-full",
+                                      bench.score >= 80 ? "bg-green-500" :
+                                      bench.score >= 60 ? "bg-yellow-500" : "bg-red-500"
+                                    )}
+                                    style={{ width: `${Math.min(100, bench.score)}%` }}
+                                  />
+                                  {/* Benchmark marker */}
+                                  <div
+                                    className="absolute top-0 h-full w-0.5 bg-gray-800"
+                                    style={{ left: `${Math.min(100, bench.benchmark_score)}%` }}
+                                    title={`Industry avg: ${bench.benchmark_score}`}
+                                  />
+                                </div>
+                              </div>
+
+                              <Badge variant="outline" className={cn(
+                                "text-xs flex-shrink-0 w-24 justify-center",
+                                bench.percentile === 'Top 10%' ? 'bg-green-50 text-green-700' :
+                                bench.percentile === 'Above average' ? 'bg-green-50/50 text-green-600' :
+                                bench.percentile === 'Average' ? 'bg-gray-50 text-gray-600' :
+                                bench.percentile === 'Below average' ? 'bg-orange-50 text-orange-600' :
+                                'bg-red-50 text-red-600'
+                              )}>
+                                {bench.percentile}
+                              </Badge>
+                            </div>
+                          )
+                        })}
+                      </div>
+                      <p className="mt-3 text-xs text-muted-foreground">
+                        Black line = industry average. Benchmarks derived from top documentation sites (Stripe, Twilio, Vercel, etc.)
+                      </p>
+                    </CardContent>
+                  </Card>
+                )}
+
+                {/* ===== COVERAGE HEATMAP ===== */}
+                {reportData.coverage_heatmap && reportData.coverage_heatmap.length > 0 && (() => {
+                  // Build page x rule matrix
+                  const pages = [...new Set(reportData.coverage_heatmap.map(c => c.page_url))]
+                  const ruleIds = [...new Set(reportData.coverage_heatmap.map(c => c.rule_id))].sort((a, b) => a - b)
+                  const cellMap = new Map<string, string>()
+                  reportData.coverage_heatmap.forEach(c => {
+                    cellMap.set(`${c.page_url}:${c.rule_id}`, c.status)
+                  })
+                  const pageTitles = new Map<string, string>()
+                  reportData.coverage_heatmap.forEach(c => {
+                    if (!pageTitles.has(c.page_url)) pageTitles.set(c.page_url, c.page_title)
+                  })
+
+                  const statusColors: Record<string, string> = {
+                    pass: 'bg-green-400',
+                    fail: 'bg-red-400',
+                    partial: 'bg-yellow-400',
+                    not_applicable: 'bg-gray-200',
+                  }
+
+                  return (
+                    <Card>
+                      <CardHeader>
+                        <CardTitle className="flex items-center gap-2 text-base">
+                          <Eye className="w-5 h-5" />
+                          Coverage Heatmap
+                        </CardTitle>
+                        <p className="text-sm text-muted-foreground">
+                          Which pages pass which rules. Red = failing, Green = passing, Yellow = partial.
+                        </p>
+                      </CardHeader>
+                      <CardContent>
+                        <div className="overflow-x-auto">
+                          <table className="w-full text-xs">
+                            <thead>
+                              <tr>
+                                <th className="text-left p-1 font-medium text-muted-foreground sticky left-0 bg-background">Page</th>
+                                {ruleIds.map(id => (
+                                  <th key={id} className="p-1 text-center font-medium text-muted-foreground w-8">
+                                    R{id}
+                                  </th>
+                                ))}
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {pages.slice(0, 12).map(pageUrl => (
+                                <tr key={pageUrl} className="border-t">
+                                  <td className="p-1 truncate max-w-[200px] sticky left-0 bg-background" title={pageUrl}>
+                                    {pageTitles.get(pageUrl) || pageUrl.split('/').pop()}
+                                  </td>
+                                  {ruleIds.map(ruleId => {
+                                    const status = cellMap.get(`${pageUrl}:${ruleId}`) || 'not_applicable'
+                                    return (
+                                      <td key={ruleId} className="p-1 text-center">
+                                        <div className={cn(
+                                          "w-5 h-5 rounded-sm mx-auto",
+                                          statusColors[status]
+                                        )} title={`Rule ${ruleId}: ${status}`} />
+                                      </td>
+                                    )
+                                  })}
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                        <div className="flex items-center gap-4 mt-3 text-xs text-muted-foreground">
+                          <div className="flex items-center gap-1"><div className="w-3 h-3 rounded-sm bg-green-400" /> Pass</div>
+                          <div className="flex items-center gap-1"><div className="w-3 h-3 rounded-sm bg-yellow-400" /> Partial</div>
+                          <div className="flex items-center gap-1"><div className="w-3 h-3 rounded-sm bg-red-400" /> Fail</div>
+                          <div className="flex items-center gap-1"><div className="w-3 h-3 rounded-sm bg-gray-200" /> N/A</div>
+                        </div>
+                      </CardContent>
+                    </Card>
+                  )
+                })()}
+
+                {/* Priority Matrix */}
+                {reportData.priority_matrix.length > 0 && (
+                  <Card>
+                    <CardHeader>
+                      <CardTitle className="flex items-center gap-2">
+                        <Target className="w-5 h-5" />
+                        Priority Matrix — Fix in This Order
+                      </CardTitle>
+                      <p className="text-sm text-muted-foreground">
+                        Ranked by severity and impact. Fix RED items first.
+                      </p>
+                    </CardHeader>
+                    <CardContent>
+                      <div className="space-y-2">
+                        {reportData.priority_matrix.map((item, idx) => {
+                          const sevCfg = colorConfig[item.severity] || colorConfig.GRAY
+                          return (
+                            <div key={idx} className={cn(
+                              "flex items-center justify-between p-3 rounded-lg border",
+                              sevCfg.bg, sevCfg.border,
+                            )}>
+                              <div className="flex items-center gap-3">
+                                <div className={cn(
+                                  "w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold text-white",
+                                  item.severity === 'RED' ? 'bg-red-500' : 'bg-orange-500',
+                                )}>
+                                  {idx + 1}
+                                </div>
+                                <div>
+                                  <p className="font-medium text-sm">{item.rule}</p>
+                                  <p className="text-xs text-muted-foreground">{item.summary}</p>
+                                </div>
+                              </div>
+                              <div className="flex items-center gap-3 text-right">
+                                <div>
+                                  <div className={cn("text-sm font-bold", sevCfg.text)}>{item.score}/100</div>
+                                  <div className="text-xs text-muted-foreground">{item.finding_count} findings</div>
+                                </div>
+                                <Badge variant="outline" className="text-xs">
+                                  <Clock className="w-3 h-3 mr-1" />
+                                  {item.effort}
+                                </Badge>
+                              </div>
+                            </div>
+                          )
+                        })}
+                      </div>
+                    </CardContent>
+                  </Card>
+                )}
+
+                {/* Deep Rule Reports with Before/After */}
+                {reportData.rule_reports
+                  .filter(rr => rr.page_findings.length > 0)
+                  .map(rr => {
+                    const rrCfg = colorConfig[rr.status_color] || colorConfig.GRAY
+                    return (
+                      <Card key={rr.rule_id}>
+                        <CardHeader>
+                          <div className="flex items-center justify-between">
+                            <CardTitle className="flex items-center gap-2 text-base">
+                              <Wrench className="w-4 h-4" />
+                              Rule {rr.rule_id}: {rr.rule_name}
+                            </CardTitle>
+                            <div className="flex items-center gap-2">
+                              <span className={cn("text-sm font-bold", rrCfg.text)}>{rr.score}/100</span>
+                              <RuleStatusBadge color={rr.status_color} />
+                            </div>
+                          </div>
+                          <p className="text-sm text-muted-foreground">{rr.executive_summary}</p>
+                          {rr.estimated_total_effort && rr.estimated_total_effort !== 'None needed' && (
+                            <div className="flex items-center gap-1 text-xs text-muted-foreground">
+                              <Clock className="w-3 h-3" />
+                              Estimated fix time: {rr.estimated_total_effort}
+                            </div>
+                          )}
+                        </CardHeader>
+                        <CardContent>
+                          <div className="space-y-4">
+                            {rr.page_findings.map((finding, fIdx) => (
+                              <div key={fIdx} className="border rounded-lg p-4 space-y-3">
+                                {/* Finding header */}
+                                <div className="flex items-start justify-between gap-2">
+                                  <div className="flex-1">
+                                    <a
+                                      href={finding.page_url}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="text-sm text-primary hover:underline flex items-center gap-1 font-medium"
+                                    >
+                                      <ExternalLink className="w-3 h-3 flex-shrink-0" />
+                                      {finding.page_title || finding.page_url}
+                                    </a>
+                                    <p className="text-sm text-muted-foreground mt-1">{finding.issue}</p>
+                                  </div>
+                                  <Badge variant="outline" className="text-xs flex-shrink-0">
+                                    <Clock className="w-3 h-3 mr-1" />
+                                    {finding.effort}
+                                  </Badge>
+                                </div>
+
+                                {/* Problem excerpt */}
+                                {finding.excerpt && (
+                                  <div className="bg-red-50 border border-red-100 rounded-md p-3">
+                                    <p className="text-xs font-medium text-red-900 mb-1">Problem found:</p>
+                                    <p className="text-sm text-red-800 font-mono whitespace-pre-wrap">{finding.excerpt}</p>
+                                  </div>
+                                )}
+
+                                {/* Fix recommendation */}
+                                {finding.fix && (
+                                  <div className="bg-blue-50 border border-blue-100 rounded-md p-3">
+                                    <p className="text-xs font-medium text-blue-900 mb-1">How to fix:</p>
+                                    <p className="text-sm text-blue-800">{finding.fix}</p>
+                                  </div>
+                                )}
+
+                                {/* Before / After */}
+                                {(finding.before || finding.after) && (
+                                  <div className="grid grid-cols-2 gap-3">
+                                    {finding.before && (
+                                      <div className="bg-red-50/50 border border-red-100 rounded-md p-3">
+                                        <p className="text-xs font-medium text-red-800 mb-1">Before:</p>
+                                        <p className="text-xs text-red-700 font-mono whitespace-pre-wrap">{finding.before}</p>
+                                      </div>
+                                    )}
+                                    {finding.after && (
+                                      <div className="bg-green-50/50 border border-green-100 rounded-md p-3">
+                                        <p className="text-xs font-medium text-green-800 mb-1">After:</p>
+                                        <p className="text-xs text-green-700 font-mono whitespace-pre-wrap">{finding.after}</p>
+                                      </div>
+                                    )}
+                                  </div>
+                                )}
+                              </div>
+                            ))}
+                          </div>
+                        </CardContent>
+                      </Card>
+                    )
+                  })}
+                {/* ===== AI AGENT SIMULATION ===== */}
+                {reportData.agent_simulation && reportData.agent_simulation.length > 0 && (
+                  <Card>
+                    <CardHeader>
+                      <CardTitle className="flex items-center gap-2">
+                        <Zap className="w-5 h-5" />
+                        AI Agent Simulation
+                      </CardTitle>
+                      <p className="text-sm text-muted-foreground">
+                        We asked an AI agent 5 real questions using only your documentation. Here's what happened.
+                      </p>
+                    </CardHeader>
+                    <CardContent>
+                      <div className="space-y-4">
+                        {reportData.agent_simulation.map((sim, idx) => {
+                          const accuracyConfig: Record<string, { bg: string; text: string; label: string }> = {
+                            correct: { bg: 'bg-green-50', text: 'text-green-700', label: 'Correct' },
+                            partial: { bg: 'bg-yellow-50', text: 'text-yellow-700', label: 'Partial' },
+                            incorrect: { bg: 'bg-red-50', text: 'text-red-700', label: 'Incorrect' },
+                            hallucination: { bg: 'bg-purple-50', text: 'text-purple-700', label: 'Hallucination' },
+                          }
+                          const acc = accuracyConfig[sim.accuracy] || accuracyConfig.partial
+
+                          return (
+                            <div key={idx} className="border rounded-lg p-4 space-y-3">
+                              <div className="flex items-start justify-between gap-2">
+                                <p className="text-sm font-medium flex-1">
+                                  Q: {sim.question}
+                                </p>
+                                <Badge className={cn(acc.bg, acc.text, "border", `border-${sim.accuracy === 'correct' ? 'green' : sim.accuracy === 'partial' ? 'yellow' : sim.accuracy === 'hallucination' ? 'purple' : 'red'}-200`)}>
+                                  {acc.label}
+                                </Badge>
+                              </div>
+
+                              <div className="bg-muted rounded-md p-3">
+                                <p className="text-xs font-medium text-muted-foreground mb-1">Agent's answer:</p>
+                                <p className="text-sm">{sim.agent_answer}</p>
+                              </div>
+
+                              {sim.problems && sim.accuracy !== 'correct' && (
+                                <div className="bg-red-50 border border-red-100 rounded-md p-3">
+                                  <p className="text-xs font-medium text-red-900 mb-1">What went wrong:</p>
+                                  <p className="text-sm text-red-800">{sim.problems}</p>
+                                </div>
+                              )}
+
+                              {sim.fix_suggestion && sim.accuracy !== 'correct' && (
+                                <div className="bg-blue-50 border border-blue-100 rounded-md p-3">
+                                  <p className="text-xs font-medium text-blue-900 mb-1">Fix in your docs:</p>
+                                  <p className="text-sm text-blue-800">{sim.fix_suggestion}</p>
+                                </div>
+                              )}
+                            </div>
+                          )
+                        })}
+                      </div>
+
+                      {/* Simulation summary */}
+                      <div className="mt-4 p-3 bg-muted rounded-lg">
+                        <div className="flex items-center gap-4 text-sm">
+                          <div className="flex items-center gap-1">
+                            <div className="w-2 h-2 rounded-full bg-green-500" />
+                            <span>{reportData.agent_simulation.filter(s => s.accuracy === 'correct').length} correct</span>
+                          </div>
+                          <div className="flex items-center gap-1">
+                            <div className="w-2 h-2 rounded-full bg-yellow-500" />
+                            <span>{reportData.agent_simulation.filter(s => s.accuracy === 'partial').length} partial</span>
+                          </div>
+                          <div className="flex items-center gap-1">
+                            <div className="w-2 h-2 rounded-full bg-red-500" />
+                            <span>{reportData.agent_simulation.filter(s => ['incorrect', 'hallucination'].includes(s.accuracy)).length} failed</span>
+                          </div>
+                        </div>
+                      </div>
+                    </CardContent>
+                  </Card>
+                )}
+
+                {/* ===== REWRITTEN PAGES ===== */}
+                {reportData.rewritten_pages && reportData.rewritten_pages.length > 0 && (
+                  <Card>
+                    <CardHeader>
+                      <CardTitle className="flex items-center gap-2">
+                        <FileText className="w-5 h-5" />
+                        Rewritten Pages — Copy-Paste Ready
+                      </CardTitle>
+                      <p className="text-sm text-muted-foreground">
+                        Your {reportData.rewritten_pages.length} worst-scoring pages, fully rewritten for AI agent consumption.
+                        Copy the markdown and deploy.
+                      </p>
+                    </CardHeader>
+                    <CardContent>
+                      <div className="space-y-6">
+                        {reportData.rewritten_pages.map((rp, idx) => (
+                          <div key={idx} className="border rounded-lg overflow-hidden">
+                            <div className="p-4 bg-muted/50 border-b">
+                              <div className="flex items-start justify-between gap-2">
+                                <div>
+                                  <a
+                                    href={rp.page_url}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="text-sm font-medium text-primary hover:underline flex items-center gap-1"
+                                  >
+                                    <ExternalLink className="w-3 h-3" />
+                                    {rp.page_title}
+                                  </a>
+                                  {rp.rules_addressed.length > 0 && (
+                                    <p className="text-xs text-muted-foreground mt-1">
+                                      Fixes: {rp.rules_addressed.join(', ')}
+                                    </p>
+                                  )}
+                                </div>
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  onClick={() => {
+                                    navigator.clipboard.writeText(rp.rewritten_content)
+                                    addNotification({ type: 'success', message: 'Copied to clipboard!' })
+                                  }}
+                                >
+                                  Copy Markdown
+                                </Button>
+                              </div>
+
+                              {rp.changes_summary.length > 0 && (
+                                <div className="mt-3 space-y-1">
+                                  <p className="text-xs font-medium text-muted-foreground">Changes made:</p>
+                                  {rp.changes_summary.map((change, cIdx) => (
+                                    <div key={cIdx} className="flex items-start gap-1.5 text-xs text-muted-foreground">
+                                      <Check className="w-3 h-3 text-green-600 mt-0.5 flex-shrink-0" />
+                                      {change}
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+
+                            <div className="p-4 max-h-64 overflow-y-auto">
+                              <pre className="text-xs font-mono whitespace-pre-wrap text-muted-foreground leading-relaxed">
+                                {rp.rewritten_content}
+                              </pre>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </CardContent>
+                  </Card>
+                )}
+
+                {/* ===== REMEDIATION ROADMAP ===== */}
+                {reportData.remediation_roadmap && reportData.remediation_roadmap.length > 0 && (
+                  <Card>
+                    <CardHeader>
+                      <CardTitle className="flex items-center gap-2">
+                        <Target className="w-5 h-5" />
+                        Remediation Roadmap
+                      </CardTitle>
+                      <p className="text-sm text-muted-foreground">
+                        A phased plan to fix your documentation, ordered by priority.
+                      </p>
+                    </CardHeader>
+                    <CardContent>
+                      <div className="space-y-6">
+                        {reportData.remediation_roadmap.map((phase) => (
+                          <div key={phase.phase} className="space-y-3">
+                            <div className="flex items-center justify-between">
+                              <h4 className="font-medium text-sm flex items-center gap-2">
+                                <div className={cn(
+                                  "w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold text-white",
+                                  phase.phase === 1 ? 'bg-red-500' : phase.phase === 2 ? 'bg-orange-500' : 'bg-green-500',
+                                )}>
+                                  {phase.phase}
+                                </div>
+                                {phase.title}
+                              </h4>
+                              <Badge variant="outline" className="text-xs">
+                                <Clock className="w-3 h-3 mr-1" />
+                                {phase.effort}
+                              </Badge>
+                            </div>
+
+                            <div className="space-y-1.5 ml-8">
+                              {phase.tasks.map((task, tIdx) => (
+                                <div key={tIdx} className="flex items-start gap-2 text-sm">
+                                  <div className="w-1.5 h-1.5 rounded-full bg-muted-foreground mt-1.5 flex-shrink-0" />
+                                  <div className="flex-1">
+                                    <span className="text-muted-foreground">{task.action}</span>
+                                    {task.page_url && (
+                                      <a
+                                        href={task.page_url}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        className="text-xs text-primary hover:underline ml-1"
+                                      >
+                                        ({task.page_url.split('/').slice(-2).join('/')})
+                                      </a>
+                                    )}
+                                  </div>
+                                  <span className="text-xs text-muted-foreground flex-shrink-0">{task.effort}</span>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </CardContent>
+                  </Card>
+                )}
+              </>
+            )}
+
             {/* CTA Card */}
             {!hasPaid && (
               <Card className="border-primary/20 bg-primary/5">
@@ -695,14 +1348,14 @@ export function AssessmentResults() {
                   <div className="text-center">
                     <h3 className="text-xl font-bold mb-2">Unlock Your Full Audit Report</h3>
                     <p className="text-muted-foreground mb-4 max-w-md mx-auto">
-                      Get evidence (exact URLs and snippets), actionable fix recommendations, and a priority matrix for every rule.
+                      Get per-page findings with before/after fix examples, a priority matrix, and executive summary. Share the report with your team.
                     </p>
                     <Button
                       size="lg"
                       onClick={() => useAssessmentStore.getState().showPaywallModal()}
                     >
                       <Unlock className="w-4 h-4 mr-2" />
-                      Get Full Report · $99
+                      Get Full Report · $299
                     </Button>
                   </div>
                 </CardContent>
@@ -718,7 +1371,7 @@ export function AssessmentResults() {
           <DialogHeader>
             <DialogTitle className="text-2xl">Unlock Your Full Audit Report</DialogTitle>
             <DialogDescription>
-              Get evidence, specific URLs, and actionable fix recommendations for every rule. Share the report with your team.
+              AI agent simulation, rewritten pages, before/after fixes, and a week-by-week remediation roadmap. Share the report with your team.
             </DialogDescription>
           </DialogHeader>
 
@@ -761,13 +1414,13 @@ export function AssessmentResults() {
           <div className="mt-4 space-y-4">
             <div className="text-center">
               <div className="flex items-baseline justify-center gap-2">
-                <span className="text-3xl font-bold">$99</span>
+                <span className="text-3xl font-bold">$299</span>
               </div>
               <p className="text-sm font-medium text-emerald-600 mt-2">
                 One-time payment · No subscription
               </p>
               <p className="text-xs text-muted-foreground mt-1">
-                {pageCount} pages audited. Evidence + recommendations for every rule.
+                {pageCount} pages audited. AI simulation + page rewrites + remediation roadmap.
               </p>
             </div>
 
@@ -790,7 +1443,7 @@ export function AssessmentResults() {
               ) : (
                 <>
                   <CreditCard className="w-4 h-4 mr-2" />
-                  Unlock Full Report · $99
+                  Unlock Full Report · $299
                 </>
               )}
             </Button>

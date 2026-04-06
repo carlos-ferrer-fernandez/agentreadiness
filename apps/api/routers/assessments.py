@@ -55,6 +55,7 @@ class AssessmentResponse(BaseModel):
     optimization_progress: float = 0.0
     optimization_stage: Optional[str] = None
     optimization_metadata: Optional[dict] = None
+    report_data: Optional[dict] = None  # Full audit report (paid only)
     created_at: str
 
     model_config = {"from_attributes": True}
@@ -190,7 +191,7 @@ async def verify_promo_code(
         raise HTTPException(status_code=400, detail="Invalid promo code")
 
     if code in FREE_CODES:
-        # 100% off — bypass Stripe entirely, trigger optimization now
+        # 100% off — bypass Stripe entirely, trigger report generation now
         from datetime import datetime, timezone
         assessment.has_paid = True
         assessment.paid_plan = "promo_free"
@@ -198,14 +199,14 @@ async def verify_promo_code(
         assessment.estimated_price_eur = 0
         await db.commit()
 
-        from routers.payments import _run_optimization_pipeline
-        background_tasks.add_task(_run_optimization_pipeline, assessment_id, assessment.url)
+        from routers.payments import _run_report_pipeline
+        background_tasks.add_task(_run_report_pipeline, assessment_id, assessment.url)
 
         return {
             "success": True,
             "free": True,
             "discounted_price_eur": 0,
-            "message": "100% promo applied! Generating your /agents page now...",
+            "message": "100% promo applied! Generating your full audit report now...",
         }
 
     # Discount code — reduce to €1, user still goes through Stripe
@@ -266,15 +267,15 @@ async def retry_optimization(
     assessment.optimization_error = None
     await db.commit()
 
-    from routers.payments import _run_optimization_pipeline
+    from routers.payments import _run_report_pipeline
     background_tasks.add_task(
-        _run_optimization_pipeline,
+        _run_report_pipeline,
         assessment_id,
         assessment.url,
     )
 
-    logger.info(f"Retrying optimization for {assessment_id}")
-    return {"status": "queued", "message": "Optimization retry started"}
+    logger.info(f"Retrying report generation for {assessment_id}")
+    return {"status": "queued", "message": "Report generation retry started"}
 
 
 @router.get("/{assessment_id}/download")
@@ -356,6 +357,20 @@ async def download_optimized_docs(assessment_id: str, db: AsyncSession = Depends
 
 def _build_response(assessment: Assessment) -> AssessmentResponse:
     """Build a consistent AssessmentResponse from an Assessment model."""
+    # Only include report data for paid users with a completed report
+    report_data = None
+    if assessment.has_paid and assessment.optimization_status == "complete":
+        raw = getattr(assessment, 'report_data', None)
+        if raw:
+            import json as _json
+            if isinstance(raw, str):
+                try:
+                    report_data = _json.loads(raw)
+                except (ValueError, TypeError):
+                    report_data = None
+            else:
+                report_data = raw
+
     return AssessmentResponse(
         id=assessment.id,
         url=assessment.url,
@@ -376,5 +391,6 @@ def _build_response(assessment: Assessment) -> AssessmentResponse:
         optimization_progress=assessment.optimization_progress,
         optimization_stage=assessment.optimization_stage,
         optimization_metadata=assessment.optimization_metadata,
+        report_data=report_data,
         created_at=assessment.created_at.isoformat(),
     )
