@@ -7,10 +7,17 @@ export interface RuleResult {
   short_name: string
   category: string
   score: number
-  status: 'pass' | 'warning' | 'fail'
-  finding: string
+  status_color: 'RED' | 'ORANGE' | 'GREEN' | 'GRAY'
+  short_verdict: string
+  evidence_found: Array<{ url: string; snippet: string }>
+  why_it_matters: string
+  recommendation: string
+  confidence: 'high' | 'medium' | 'low'
   pages_checked: number
   pages_passing: number
+  // Legacy compat
+  status?: 'pass' | 'warning' | 'fail'
+  finding?: string
 }
 
 export interface AssessmentResult {

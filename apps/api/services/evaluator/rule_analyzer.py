@@ -1,17 +1,17 @@
 """
-Agent-Readiness Rule Analyzer
+Agent-Readiness Audit Analyzer
 
-Evaluates documentation pages against the 20 concrete rules derived from
-the multi-agent benchmark (Claude, GPT, Kimi, Grok, Deepseek, Manus, Gemini, KimiClaw).
+Evaluates documentation pages against 10 audit rules that determine whether
+AI agents (Claude, OpenAI, Cursor, etc.) can effectively use the documentation.
 
-This is the CORE evaluation engine used by both:
-- Free assessment (diagnose: which rules pass/fail?)
-- Paid optimizer (fix: apply all 20 rules to rewrite docs)
+This is the CORE evaluation engine used by:
+- Free audit: scores + top 3 issues
+- Paid audit ($99): per-rule evidence, recommendations, priority matrix
 """
 
 import re
 import logging
-from typing import List, Dict, Optional, Tuple
+from typing import List, Dict
 from dataclasses import dataclass, field
 
 logger = logging.getLogger(__name__)
@@ -19,16 +19,23 @@ logger = logging.getLogger(__name__)
 
 @dataclass
 class RuleResult:
-    """Result of evaluating a single rule across all pages."""
+    """Result of evaluating a single audit rule across all pages."""
     rule_id: int
     name: str
     short_name: str
-    category: str  # Maps to one of the 5 scoring components
+    category: str
     score: int  # 0-100
-    status: str  # 'pass', 'warning', 'fail'
-    finding: str  # Human-readable finding
+    status_color: str  # RED/ORANGE/GREEN/GRAY
+    short_verdict: str  # 1-line summary
+    evidence_found: list = field(default_factory=list)  # [{url, snippet}]
+    why_it_matters: str = ''
+    recommendation: str = ''
+    confidence: str = 'medium'  # high/medium/low
     pages_checked: int = 0
     pages_passing: int = 0
+    # Legacy compat fields
+    status: str = ''  # pass/warning/fail (derived)
+    finding: str = ''  # alias for short_verdict
 
     def to_dict(self) -> dict:
         return {
@@ -37,20 +44,27 @@ class RuleResult:
             'short_name': self.short_name,
             'category': self.category,
             'score': self.score,
-            'status': self.status,
-            'finding': self.finding,
+            'status_color': self.status_color,
+            'short_verdict': self.short_verdict,
+            'evidence_found': self.evidence_found,
+            'why_it_matters': self.why_it_matters,
+            'recommendation': self.recommendation,
+            'confidence': self.confidence,
             'pages_checked': self.pages_checked,
             'pages_passing': self.pages_passing,
+            # Legacy
+            'status': self.status,
+            'finding': self.finding,
         }
 
 
 @dataclass
 class RuleAnalysisResult:
-    """Complete result of analyzing documentation against all 20 rules."""
+    """Complete result of analyzing documentation against all 10 audit rules."""
     rule_results: List[RuleResult]
     overall_score: int
     grade: str
-    components: Dict[str, int]  # 5-component scores for backward compat
+    components: Dict[str, int]  # {rule_short_name: score} for 10 rules
     top_issues: List[dict]
 
     def to_dict(self) -> dict:
@@ -63,29 +77,6 @@ class RuleAnalysisResult:
         }
 
 
-# Rule-to-component mapping
-RULE_COMPONENTS = {
-    # accuracy: Can agents answer correctly from retrieved chunks?
-    'accuracy': [1, 5, 7, 12, 13, 18],
-    # context_utilization: Are the right chunks retrieved?
-    'context_utilization': [2, 8, 11, 17],
-    # citation_quality: Can answers be grounded to source?
-    'citation_quality': [9, 10, 14, 19],
-    # code_executability: Do examples work?
-    'code_executability': [4, 6],
-    # structure: Is the doc well-structured for agents?
-    'structure': [3, 15, 16, 20],
-}
-
-# Component weights for overall score
-COMPONENT_WEIGHTS = {
-    'accuracy': 0.30,
-    'context_utilization': 0.25,
-    'citation_quality': 0.20,
-    'code_executability': 0.15,
-    'structure': 0.10,
-}
-
 GRADE_BOUNDARIES = [
     (97, 'A+'), (93, 'A'), (90, 'A-'),
     (87, 'B+'), (83, 'B'), (80, 'B-'),
@@ -94,19 +85,39 @@ GRADE_BOUNDARIES = [
 ]
 
 
-class AgentReadinessAnalyzer:
-    """Evaluates documentation against the 20 agent-readiness rules.
+def _score_to_color(score: int, has_data: bool = True) -> str:
+    """Convert a 0-100 score to RED/ORANGE/GREEN/GRAY."""
+    if not has_data:
+        return 'GRAY'
+    if score < 30:
+        return 'RED'
+    if score < 70:
+        return 'ORANGE'
+    return 'GREEN'
 
-    Each rule is evaluated across all crawled pages. The result is:
+
+def _color_to_legacy_status(color: str) -> str:
+    """Convert color to legacy pass/warning/fail for backward compat."""
+    if color == 'GREEN':
+        return 'pass'
+    if color == 'ORANGE':
+        return 'warning'
+    return 'fail'
+
+
+class AgentReadinessAnalyzer:
+    """Evaluates documentation against the 10 agent-readiness audit rules.
+
+    Each rule is evaluated across all crawled pages. The result includes:
     - A score per rule (0-100)
-    - A pass/warning/fail status per rule
-    - A human-readable finding per rule
-    - Component scores (aggregated from rules)
-    - An overall score and grade
+    - A status color (RED/ORANGE/GREEN/GRAY)
+    - Evidence (specific URLs and snippets)
+    - Why it matters (for non-technical stakeholders)
+    - Actionable recommendation
     """
 
     def analyze(self, pages: list) -> RuleAnalysisResult:
-        """Analyze pages against all 20 rules.
+        """Analyze pages against all 10 audit rules.
 
         Args:
             pages: List of crawled Page objects (from crawler.py)
@@ -123,39 +134,23 @@ class AgentReadinessAnalyzer:
 
         # Evaluate each rule
         rule_results = [
-            self._rule_01_self_contained(pages),
-            self._rule_02_action_headings(pages),
-            self._rule_03_parameter_tables(pages),
-            self._rule_04_complete_code(pages),
-            self._rule_05_explicit_language(pages),
-            self._rule_06_error_docs(pages),
-            self._rule_07_consistent_terminology(pages, all_content_lower),
-            self._rule_08_frontmatter(pages),
-            self._rule_09_prerequisites(pages),
-            self._rule_10_expected_outputs(pages),
-            self._rule_11_cross_references(pages),
-            self._rule_12_content_separation(pages),
-            self._rule_13_version_clarity(pages),
-            self._rule_14_decision_docs(pages, all_content_lower),
-            self._rule_15_safety_boundaries(pages, all_content_lower),
-            self._rule_16_no_anti_patterns(pages),
-            self._rule_17_retrieval_chunks(pages),
-            self._rule_18_intent_before_mechanics(pages),
-            self._rule_19_state_transitions(pages, all_content_lower),
-            self._rule_20_callouts(pages),
+            self._audit_01_self_contained(pages),
+            self._audit_02_clear_headings(pages),
+            self._audit_03_structured_params(pages),
+            self._audit_04_runnable_examples(pages),
+            self._audit_05_explicit_prerequisites(pages),
+            self._audit_06_error_handling(pages),
+            self._audit_07_consistent_terminology(pages, all_content_lower),
+            self._audit_08_versioning_freshness(pages),
+            self._audit_09_machine_readable(pages, all_content_lower),
+            self._audit_10_semantic_structure(pages),
         ]
 
-        # Calculate component scores
-        components = {}
-        for comp_name, rule_ids in RULE_COMPONENTS.items():
-            comp_scores = [r.score for r in rule_results if r.rule_id in rule_ids]
-            components[comp_name] = round(sum(comp_scores) / len(comp_scores)) if comp_scores else 0
+        # Calculate components (one entry per rule)
+        components = {r.short_name: r.score for r in rule_results}
 
-        # Calculate overall score
-        overall = round(sum(
-            components[c] * COMPONENT_WEIGHTS[c]
-            for c in components
-        ))
+        # Overall score: equal-weight average of all 10 rules
+        overall = round(sum(r.score for r in rule_results) / len(rule_results))
 
         # Determine grade
         grade = 'F'
@@ -164,7 +159,7 @@ class AgentReadinessAnalyzer:
                 grade = g
                 break
 
-        # Generate top issues from failing rules
+        # Generate top issues from RED/ORANGE rules
         top_issues = self._generate_top_issues(rule_results)
 
         return RuleAnalysisResult(
@@ -176,40 +171,84 @@ class AgentReadinessAnalyzer:
         )
 
     # =========================================================================
-    # RULE EVALUATORS
+    # AUDIT RULE EVALUATORS (10 rules)
     # =========================================================================
 
-    def _rule_01_self_contained(self, pages: list) -> RuleResult:
-        """Rule 1: Self-contained sections — no 'see above' or 'as mentioned'."""
-        vague_patterns = [
-            r'\bsee\s+(above|previous|earlier)\b',
-            r'\bas\s+(mentioned|described|noted|shown|discussed)\s+(above|earlier|previously)\b',
-            r'\brefer\s+to\s+(the\s+)?(above|previous)\b',
+    def _audit_01_self_contained(self, pages: list) -> RuleResult:
+        """Rule 1: Self-contained sections.
+
+        Can an agent use a section without needing 3 other pages?
+        Merges old rules: R1 (vague refs), R11 (cross-refs), R17 (chunk size).
+        """
+        vague_patterns = re.compile(
+            r'\bsee\s+(above|previous|earlier)\b|'
+            r'\bas\s+(mentioned|described|noted|shown|discussed)\s+(above|earlier|previously)\b|'
+            r'\brefer\s+to\s+(the\s+)?(above|previous)\b|'
             r'\bthe\s+previous\s+(section|example|step)\b',
-        ]
-        combined = re.compile('|'.join(vague_patterns), re.IGNORECASE)
+            re.IGNORECASE
+        )
+        bad_link_patterns = re.compile(
+            r'\b(click\s+here|see\s+here|learn\s+more|read\s+more|more\s+info)\b',
+            re.IGNORECASE
+        )
 
         passing = 0
+        evidence = []
         for page in pages:
             content = page.content or ''
-            if not combined.search(content):
+            has_vague = vague_patterns.search(content)
+            has_bad_links = bad_link_patterns.search(content)
+
+            # Also check chunk size (too long = hard for RAG)
+            word_count = len(content.split())
+            heading_count = len(page.heading_hierarchy or [])
+            too_long = word_count > 5000 and (heading_count < 3 if word_count > 2000 else False)
+
+            if not has_vague and not has_bad_links and not too_long:
                 passing += 1
+            else:
+                problems = []
+                if has_vague:
+                    match = vague_patterns.search(content)
+                    problems.append(f'vague reference: "{match.group()}"')
+                if has_bad_links:
+                    match = bad_link_patterns.search(content)
+                    problems.append(f'non-descriptive link: "{match.group()}"')
+                if too_long:
+                    problems.append(f'page is {word_count} words with only {heading_count} headings')
+                if len(evidence) < 5:
+                    evidence.append({
+                        'url': getattr(page, 'url', ''),
+                        'snippet': '; '.join(problems),
+                    })
 
         score = round(passing / len(pages) * 100) if pages else 0
+        color = _score_to_color(score)
+
         return RuleResult(
             rule_id=1,
             name='Self-Contained Sections',
             short_name='self_contained',
-            category='accuracy',
+            category='structure',
             score=score,
-            status=self._score_to_status(score),
-            finding=f'{passing}/{len(pages)} pages are self-contained (no vague cross-references)',
+            status_color=color,
+            short_verdict=f'{passing}/{len(pages)} pages are self-contained (no vague references or "click here" links)',
+            evidence_found=evidence,
+            why_it_matters='AI agents retrieve individual pages or sections. If a section says "see above" or "click here," the agent gets incomplete context and produces wrong answers.',
+            recommendation='Replace vague references with inline context. Instead of "see above," restate the key point. Instead of "click here," use descriptive link text like "See the Authentication Guide."',
+            confidence='high',
             pages_checked=len(pages),
             pages_passing=passing,
+            status=_color_to_legacy_status(color),
+            finding=f'{passing}/{len(pages)} pages are self-contained',
         )
 
-    def _rule_02_action_headings(self, pages: list) -> RuleResult:
-        """Rule 2: Action-oriented, task-shaped headings."""
+    def _audit_02_clear_headings(self, pages: list) -> RuleResult:
+        """Rule 2: Clear headings & hierarchy.
+
+        Do headings describe what the section covers?
+        Merges old rules: R2 (action headings), R18 (intent first).
+        """
         action_patterns = re.compile(
             r'\b(how\s+to|create|send|configure|set\s*up|install|authenticate|deploy|'
             r'handle|verify|migrate|troubleshoot|debug|retry|list|get|update|delete|'
@@ -219,273 +258,203 @@ class AgentReadinessAnalyzer:
 
         total_headings = 0
         action_headings = 0
+        evidence = []
+        non_action_examples = []
+
         for page in pages:
             if page.heading_hierarchy:
                 for h in page.heading_hierarchy:
+                    text = h.get('text', '')
                     total_headings += 1
-                    if action_patterns.search(h.get('text', '')):
+                    if action_patterns.search(text):
                         action_headings += 1
+                    elif text and len(non_action_examples) < 5:
+                        non_action_examples.append({
+                            'url': getattr(page, 'url', ''),
+                            'snippet': f'Heading: "{text}" — not task-oriented',
+                        })
+
+        # Also check intent-before-mechanics
+        intent_pages = 0
+        for page in pages:
+            content = (page.content or '')[:500].lower()
+            if any(kw in content for kw in [
+                'this guide', 'this page', 'in this', 'learn how',
+                'you can use', 'allows you to', 'enables you to',
+                'purpose', 'overview', 'what you\'ll',
+            ]):
+                intent_pages += 1
 
         if total_headings == 0:
             score = 0
-            finding = 'No headings found — documentation has no structure'
+            verdict = 'No headings found — documentation has no structure'
+            evidence = [{'url': '', 'snippet': 'No heading hierarchy detected in any crawled page'}]
         else:
-            ratio = action_headings / total_headings
-            score = min(100, round(ratio * 100 * 1.5))  # Boost because 50%+ is good
-            finding = f'{action_headings}/{total_headings} headings are action-oriented'
+            heading_ratio = action_headings / total_headings
+            intent_ratio = intent_pages / len(pages) if pages else 0
+            # Weighted: 70% heading quality, 30% intent-first
+            score = min(100, round((heading_ratio * 0.7 + intent_ratio * 0.3) * 100 * 1.3))
+            verdict = f'{action_headings}/{total_headings} headings are task-oriented; {intent_pages}/{len(pages)} pages explain purpose before mechanics'
+            evidence = non_action_examples[:5]
+
+        color = _score_to_color(score, has_data=total_headings > 0)
 
         return RuleResult(
             rule_id=2,
-            name='Action-Oriented Headings',
-            short_name='action_headings',
-            category='context_utilization',
+            name='Clear Headings & Hierarchy',
+            short_name='clear_headings',
+            category='structure',
             score=score,
-            status=self._score_to_status(score),
-            finding=finding,
+            status_color=color,
+            short_verdict=verdict,
+            evidence_found=evidence,
+            why_it_matters='AI agents use headings to find relevant sections. Vague headings like "Overview" or "Details" force agents to read entire pages, wasting tokens and increasing error rates.',
+            recommendation='Rewrite headings to describe the task: "Create a Payment Intent" instead of "Payment Intents." Start each page with a 1-sentence purpose statement before diving into code.',
+            confidence='high',
             pages_checked=len(pages),
             pages_passing=action_headings,
+            status=_color_to_legacy_status(color),
+            finding=verdict,
         )
 
-    def _rule_03_parameter_tables(self, pages: list) -> RuleResult:
-        """Rule 3: Structured parameter tables (not prose)."""
-        pages_with_params = 0
-        pages_with_tables = 0
+    def _audit_03_structured_params(self, pages: list) -> RuleResult:
+        """Rule 3: Structured parameters & fields.
 
+        Are API params in tables/lists, not buried in prose?
+        """
         param_keywords = re.compile(
             r'\b(parameter|argument|option|field|property|attribute)\b', re.IGNORECASE
         )
-        table_pattern = re.compile(r'\|.*\|.*\|')  # Markdown table rows
+        table_pattern = re.compile(r'\|.*\|.*\|')
+
+        pages_with_params = 0
+        pages_with_tables = 0
+        evidence = []
 
         for page in pages:
             content = page.content or ''
             if param_keywords.search(content):
                 pages_with_params += 1
-                # Check for markdown tables OR HTML tables (via crawler's has_tables flag)
                 has_markdown_table = bool(table_pattern.search(content))
                 has_html_table = getattr(page, 'has_tables', False)
                 if has_markdown_table or has_html_table:
                     pages_with_tables += 1
+                elif len(evidence) < 5:
+                    evidence.append({
+                        'url': getattr(page, 'url', ''),
+                        'snippet': 'Parameters mentioned but not in a table or structured list',
+                    })
 
         if pages_with_params == 0:
             score = 70  # Neutral — no params to document
-            finding = 'No parameter documentation detected'
+            verdict = 'No parameter documentation detected'
+            color = _score_to_color(score, has_data=False)
+            confidence = 'low'
         else:
             ratio = pages_with_tables / pages_with_params
             score = round(ratio * 100)
-            finding = f'{pages_with_tables}/{pages_with_params} pages with parameters use structured tables'
+            verdict = f'{pages_with_tables}/{pages_with_params} pages with parameters use structured tables'
+            color = _score_to_color(score)
+            confidence = 'high'
 
         return RuleResult(
             rule_id=3,
-            name='Structured Parameter Tables',
-            short_name='param_tables',
-            category='structure',
+            name='Structured Parameters & Fields',
+            short_name='structured_params',
+            category='api',
             score=score,
-            status=self._score_to_status(score),
-            finding=finding,
+            status_color=color,
+            short_verdict=verdict,
+            evidence_found=evidence,
+            why_it_matters='Agents need to extract parameter names, types, and requirements to generate correct API calls. Parameters buried in prose paragraphs are frequently missed or misinterpreted.',
+            recommendation='Present every API parameter in a table with columns: Name, Type, Required, Description. Use consistent formatting across all endpoints.',
+            confidence=confidence,
             pages_checked=pages_with_params,
             pages_passing=pages_with_tables,
+            status=_color_to_legacy_status(color),
+            finding=verdict,
         )
 
-    def _rule_04_complete_code(self, pages: list) -> RuleResult:
-        """Rule 4: Complete, runnable code examples with imports or language tags."""
+    def _audit_04_runnable_examples(self, pages: list) -> RuleResult:
+        """Rule 4: Runnable examples.
+
+        Are there copy-paste-ready code blocks?
+        Merges old rules: R4 (complete code) + R10 (expected outputs).
+        """
+        import_patterns = re.compile(r'\b(import|require|from|include|using|use)\b')
+        output_patterns = re.compile(
+            r'\b(response|output|returns?|result|expected\s+output|'
+            r'example\s+response|sample\s+response|will\s+return)\b',
+            re.IGNORECASE
+        )
+
         pages_with_code = 0
-        pages_with_complete_code = 0
-
-        import_patterns = re.compile(
-            r'\b(import|require|from|include|using|use)\b'
-        )
+        pages_with_complete = 0
+        pages_with_outputs = 0
+        evidence = []
 
         for page in pages:
             if page.code_blocks and len(page.code_blocks) > 0:
                 pages_with_code += 1
-                # Check if any code block has imports
+
                 has_imports = any(
                     import_patterns.search(cb.get('code', ''))
                     for cb in page.code_blocks
                 )
-                # Check if code blocks have language tags (on <code> or <pre>)
                 has_lang = any(
                     cb.get('language') and cb['language'] != 'text'
                     for cb in page.code_blocks
                 )
-                # Relaxed: pass if code has imports OR language tags (not both required)
+                has_outputs = output_patterns.search(page.content or '')
+
                 if has_imports or has_lang:
-                    pages_with_complete_code += 1
+                    pages_with_complete += 1
+                if has_outputs:
+                    pages_with_outputs += 1
+
+                if not (has_imports or has_lang) and len(evidence) < 5:
+                    evidence.append({
+                        'url': getattr(page, 'url', ''),
+                        'snippet': 'Code blocks lack language tags and import statements — not copy-paste ready',
+                    })
 
         if pages_with_code == 0:
-            score = 20  # Bad — no code at all
-            finding = 'No code examples found in any page'
+            score = 20
+            verdict = 'No code examples found in any page'
+            evidence = [{'url': '', 'snippet': 'No code blocks detected across all crawled pages'}]
+            color = 'RED'
         else:
-            ratio = pages_with_complete_code / pages_with_code
-            score = round(ratio * 100)
-            finding = f'{pages_with_complete_code}/{pages_with_code} pages have complete code examples (with imports or language tags)'
+            code_ratio = pages_with_complete / pages_with_code
+            output_ratio = pages_with_outputs / pages_with_code
+            # 70% code completeness, 30% output documentation
+            score = round((code_ratio * 0.7 + output_ratio * 0.3) * 100)
+            verdict = f'{pages_with_complete}/{pages_with_code} pages have complete code examples; {pages_with_outputs}/{pages_with_code} show expected outputs'
+            color = _score_to_color(score)
 
         return RuleResult(
             rule_id=4,
-            name='Complete, Runnable Code Examples',
-            short_name='complete_code',
-            category='code_executability',
+            name='Runnable Examples',
+            short_name='runnable_examples',
+            category='code',
             score=score,
-            status=self._score_to_status(score),
-            finding=finding,
+            status_color=color,
+            short_verdict=verdict,
+            evidence_found=evidence,
+            why_it_matters='Agents generate code by adapting examples from docs. Incomplete examples (missing imports, no language tag, no expected output) cause agents to produce broken code that frustrates developers.',
+            recommendation='Every code example should include: (1) language tag on the code block, (2) all necessary import statements, (3) expected output or response. Make every example copy-paste ready.',
+            confidence='high' if pages_with_code > 0 else 'low',
             pages_checked=pages_with_code,
-            pages_passing=pages_with_complete_code,
+            pages_passing=pages_with_complete,
+            status=_color_to_legacy_status(color),
+            finding=verdict,
         )
 
-    def _rule_05_explicit_language(self, pages: list) -> RuleResult:
-        """Rule 5: Explicit over implicit — no vague language."""
-        vague_patterns = re.compile(
-            r'\b(typically|usually|simply|obviously|you\s+may\s+want\s+to|'
-            r'it\s+works\s+like|as\s+you\s+might\s+expect|you\s+just\s+need\s+to|'
-            r'it\'s\s+easy\s+to)\b',
-            re.IGNORECASE
-        )
+    def _audit_05_explicit_prerequisites(self, pages: list) -> RuleResult:
+        """Rule 5: Explicit prerequisites.
 
-        passing = 0
-        for page in pages:
-            content = page.content or ''
-            matches = vague_patterns.findall(content)
-            # Allow up to 2 instances per page
-            if len(matches) <= 2:
-                passing += 1
-
-        score = round(passing / len(pages) * 100) if pages else 0
-        return RuleResult(
-            rule_id=5,
-            name='Explicit Over Implicit',
-            short_name='explicit_language',
-            category='accuracy',
-            score=score,
-            status=self._score_to_status(score),
-            finding=f'{passing}/{len(pages)} pages use precise, explicit language',
-            pages_checked=len(pages),
-            pages_passing=passing,
-        )
-
-    def _rule_06_error_docs(self, pages: list) -> RuleResult:
-        """Rule 6: First-class error documentation."""
-        error_patterns = re.compile(
-            r'\b(error\s+code|status\s+code|error\s+message|troubleshoot|'
-            r'common\s+errors|error\s+handling|exception|4[0-9]{2}|5[0-9]{2})\b',
-            re.IGNORECASE
-        )
-        fix_patterns = re.compile(
-            r'\b(fix|solution|resolve|how\s+to\s+fix|workaround|remedy|'
-            r'recovery|retry|fallback)\b',
-            re.IGNORECASE
-        )
-
-        has_error_docs = False
-        has_fixes = False
-        for page in pages:
-            content = page.content or ''
-            if error_patterns.search(content):
-                has_error_docs = True
-                if fix_patterns.search(content):
-                    has_fixes = True
-                    break
-
-        if has_error_docs and has_fixes:
-            score = 85
-            finding = 'Error documentation found with resolution steps'
-        elif has_error_docs:
-            score = 45
-            finding = 'Error codes mentioned but no structured fix/resolution docs'
-        else:
-            score = 15
-            finding = 'No error documentation found — agents can\'t help users debug'
-
-        return RuleResult(
-            rule_id=6,
-            name='First-Class Error Documentation',
-            short_name='error_docs',
-            category='code_executability',
-            score=score,
-            status=self._score_to_status(score),
-            finding=finding,
-            pages_checked=len(pages),
-            pages_passing=1 if has_fixes else 0,
-        )
-
-    def _rule_07_consistent_terminology(self, pages: list, all_content_lower: str) -> RuleResult:
-        """Rule 7: Consistent terminology across all pages.
-
-        Only flags a conflict when 3+ terms from the same synonym group appear,
-        because many domains legitimately use 2 related-but-distinct terms
-        (e.g. 'user' and 'customer' are different concepts in Stripe/payment docs).
+        Does each guide state what's needed before starting?
+        Merges old rules: R9 (prerequisites) + R5 (explicit language).
         """
-        # Domain-specific groups where multiple terms are often legitimate are
-        # excluded entirely — they cause false positives on platforms like Stripe,
-        # AWS, Auth0, etc.
-        term_groups = [
-            # Excluded: 'user entity' group — user/account/customer/client are
-            # genuinely distinct concepts in most SaaS/payment/platform docs.
-            (['workspace', 'organization', 'org', 'team', 'project'], 'workspace entity'),
-            (['token', 'api key', 'secret', 'credential'], 'authentication credential'),
-            (['endpoint', 'route', 'path'], 'API endpoint'),
-        ]
-
-        conflicts = 0
-        total_groups = 0
-        for terms, label in term_groups:
-            found = [t for t in terms if re.search(r'\b' + re.escape(t) + r'\b', all_content_lower)]
-            if len(found) >= 3:
-                # Only flag as conflict when 3+ synonyms appear — 2 is usually fine
-                total_groups += 1
-                conflicts += 1
-            elif len(found) >= 1:
-                total_groups += 1
-
-        if total_groups == 0:
-            score = 80  # Neutral
-            finding = 'Limited terminology to evaluate'
-        else:
-            consistency_ratio = (total_groups - conflicts) / total_groups
-            score = round(consistency_ratio * 100)
-            if conflicts > 0:
-                finding = f'{conflicts} terminology conflict(s) detected — 3+ synonyms used for the same concept'
-            else:
-                finding = 'Terminology is consistent across all pages'
-
-        return RuleResult(
-            rule_id=7,
-            name='Consistent Terminology',
-            short_name='terminology',
-            category='accuracy',
-            score=score,
-            status=self._score_to_status(score),
-            finding=finding,
-            pages_checked=len(pages),
-            pages_passing=len(pages) - conflicts,
-        )
-
-    def _rule_08_frontmatter(self, pages: list) -> RuleResult:
-        """Rule 8: Frontmatter metadata on every page."""
-        passing = 0
-        for page in pages:
-            content = (page.content or '').strip()
-            # Check for YAML frontmatter or meta description
-            has_frontmatter = content.startswith('---')
-            has_meta_desc = page.description and len(page.description) > 10
-            has_title = page.title and len(page.title) > 3
-            if has_frontmatter or (has_meta_desc and has_title):
-                passing += 1
-
-        score = round(passing / len(pages) * 100) if pages else 0
-        return RuleResult(
-            rule_id=8,
-            name='Page Metadata (Frontmatter)',
-            short_name='frontmatter',
-            category='context_utilization',
-            score=score,
-            status=self._score_to_status(score),
-            finding=f'{passing}/{len(pages)} pages have adequate metadata (title + description or frontmatter)',
-            pages_checked=len(pages),
-            pages_passing=passing,
-        )
-
-    def _rule_09_prerequisites(self, pages: list) -> RuleResult:
-        """Rule 9: Prerequisites stated up front."""
         prereq_patterns = re.compile(
             r'\b(prerequisite|before\s+you\s+begin|before\s+you\s+start|'
             r'requirements?|what\s+you\s+need|what\s+you\'ll\s+need|'
@@ -500,107 +469,183 @@ class AgentReadinessAnalyzer:
             r'to\s+get\s+started|getting\s+started)\b',
             re.IGNORECASE
         )
+        vague_patterns = re.compile(
+            r'\b(typically|usually|simply|obviously|you\s+may\s+want\s+to|'
+            r'it\s+works\s+like|as\s+you\s+might\s+expect|you\s+just\s+need\s+to|'
+            r'it\'s\s+easy\s+to)\b',
+            re.IGNORECASE
+        )
 
-        # Only check how-to / guide / tutorial pages
+        # Focus on guide/how-to pages
         how_to_pages = [p for p in pages if any(
             kw in (p.title or '').lower()
             for kw in ['how', 'guide', 'tutorial', 'start', 'setup', 'install',
                         'quick', 'get started', 'getting started', 'build',
                         'create', 'set up', 'configure', 'integrate', 'accept']
         )]
-
         if not how_to_pages:
-            how_to_pages = pages  # Check all if no obvious how-to pages
+            how_to_pages = pages
 
-        passing = sum(
-            1 for p in how_to_pages
-            if prereq_patterns.search(p.content or '')
-        )
+        passing = 0
+        evidence = []
+        for page in how_to_pages:
+            content = page.content or ''
+            has_prereqs = prereq_patterns.search(content)
+            vague_matches = vague_patterns.findall(content)
+            has_vague = len(vague_matches) > 2
+
+            if has_prereqs and not has_vague:
+                passing += 1
+            else:
+                problems = []
+                if not has_prereqs:
+                    problems.append('no prerequisites stated')
+                if has_vague:
+                    problems.append(f'{len(vague_matches)} vague phrases (e.g., "{vague_matches[0]}")')
+                if len(evidence) < 5:
+                    evidence.append({
+                        'url': getattr(page, 'url', ''),
+                        'snippet': '; '.join(problems),
+                    })
 
         score = round(passing / len(how_to_pages) * 100) if how_to_pages else 0
+        color = _score_to_color(score)
+
         return RuleResult(
-            rule_id=9,
-            name='Prerequisites Stated Up Front',
-            short_name='prerequisites',
-            category='citation_quality',
+            rule_id=5,
+            name='Explicit Prerequisites',
+            short_name='explicit_prerequisites',
+            category='clarity',
             score=score,
-            status=self._score_to_status(score),
-            finding=f'{passing}/{len(how_to_pages)} how-to/guide pages state prerequisites explicitly',
+            status_color=color,
+            short_verdict=f'{passing}/{len(how_to_pages)} guide pages state prerequisites and use precise language',
+            evidence_found=evidence,
+            why_it_matters='When an agent follows a guide without knowing prerequisites, it generates instructions that fail at step 1. Vague language like "simply" or "obviously" hides missing context.',
+            recommendation='Start every guide with a "Prerequisites" or "Before you begin" section listing exactly what\'s needed (API keys, installed packages, permissions). Replace vague phrases with specific instructions.',
+            confidence='high',
             pages_checked=len(how_to_pages),
             pages_passing=passing,
+            status=_color_to_legacy_status(color),
+            finding=f'{passing}/{len(how_to_pages)} guide pages state prerequisites explicitly',
         )
 
-    def _rule_10_expected_outputs(self, pages: list) -> RuleResult:
-        """Rule 10: Expected outputs shown (not just inputs)."""
-        output_patterns = re.compile(
-            r'\b(response|output|returns?|result|expected\s+output|'
-            r'example\s+response|sample\s+response|will\s+return)\b',
+    def _audit_06_error_handling(self, pages: list) -> RuleResult:
+        """Rule 6: Error handling guidance.
+
+        Are common errors and fixes documented?
+        """
+        error_patterns = re.compile(
+            r'\b(error\s+code|status\s+code|error\s+message|troubleshoot|'
+            r'common\s+errors|error\s+handling|exception|4[0-9]{2}|5[0-9]{2})\b',
+            re.IGNORECASE
+        )
+        fix_patterns = re.compile(
+            r'\b(fix|solution|resolve|how\s+to\s+fix|workaround|remedy|'
+            r'recovery|retry|fallback)\b',
             re.IGNORECASE
         )
 
-        pages_with_code = [p for p in pages if p.code_blocks and len(p.code_blocks) > 0]
-        if not pages_with_code:
-            score = 50
-            finding = 'No code examples to check for expected outputs'
-        else:
-            passing = sum(
-                1 for p in pages_with_code
-                if output_patterns.search(p.content or '')
-            )
-            score = round(passing / len(pages_with_code) * 100)
-            finding = f'{passing}/{len(pages_with_code)} pages with code also show expected outputs'
+        pages_with_errors = 0
+        pages_with_fixes = 0
+        evidence = []
 
-        return RuleResult(
-            rule_id=10,
-            name='Expected Outputs Documented',
-            short_name='expected_outputs',
-            category='citation_quality',
-            score=score,
-            status=self._score_to_status(score),
-            finding=finding,
-            pages_checked=len(pages_with_code) if pages_with_code else 0,
-            pages_passing=passing if pages_with_code else 0,
-        )
-
-    def _rule_11_cross_references(self, pages: list) -> RuleResult:
-        """Rule 11: Cross-references with full context (not 'click here')."""
-        bad_link_patterns = re.compile(
-            r'\b(click\s+here|see\s+here|learn\s+more|read\s+more|more\s+info)\b',
-            re.IGNORECASE
-        )
-
-        pages_with_links = [p for p in pages if p.links and len(p.links) > 0]
-        passing = 0
-        for page in pages_with_links:
+        for page in pages:
             content = page.content or ''
-            if not bad_link_patterns.search(content):
-                passing += 1
+            has_errors = error_patterns.search(content)
+            has_fixes = fix_patterns.search(content)
 
-        if not pages_with_links:
-            score = 60
-            finding = 'No internal links found — pages may be isolated'
+            if has_errors:
+                pages_with_errors += 1
+                if has_fixes:
+                    pages_with_fixes += 1
+                elif len(evidence) < 5:
+                    evidence.append({
+                        'url': getattr(page, 'url', ''),
+                        'snippet': 'Error codes mentioned but no resolution steps provided',
+                    })
+
+        if pages_with_errors > 0 and pages_with_fixes > 0:
+            score = min(100, round((pages_with_fixes / max(pages_with_errors, 1)) * 100))
+            verdict = f'{pages_with_fixes}/{pages_with_errors} pages with error references include resolution steps'
+        elif pages_with_errors > 0:
+            score = 35
+            verdict = f'Error codes mentioned on {pages_with_errors} pages but no structured fix/resolution docs'
         else:
-            score = round(passing / len(pages_with_links) * 100)
-            finding = f'{passing}/{len(pages_with_links)} pages use descriptive link text (no "click here")'
+            score = 15
+            verdict = 'No error documentation found'
+            evidence = [{'url': '', 'snippet': 'No error codes, status codes, or troubleshooting content detected'}]
+
+        color = _score_to_color(score)
 
         return RuleResult(
-            rule_id=11,
-            name='Cross-References with Context',
-            short_name='cross_refs',
-            category='context_utilization',
+            rule_id=6,
+            name='Error Handling Guidance',
+            short_name='error_handling',
+            category='code',
             score=score,
-            status=self._score_to_status(score),
-            finding=finding,
-            pages_checked=len(pages_with_links),
-            pages_passing=passing,
+            status_color=color,
+            short_verdict=verdict,
+            evidence_found=evidence,
+            why_it_matters='When agents encounter errors, they need documented solutions. Without error docs, agents either hallucinate fixes or tell users to "contact support" — neither is helpful.',
+            recommendation='Create a dedicated troubleshooting page listing common error codes, what triggers them, and how to resolve each one. Include the exact error message text so agents can match it.',
+            confidence='high' if pages_with_errors > 0 else 'medium',
+            pages_checked=len(pages),
+            pages_passing=pages_with_fixes,
+            status=_color_to_legacy_status(color),
+            finding=verdict,
         )
 
-    def _rule_12_content_separation(self, pages: list) -> RuleResult:
-        """Rule 12: Separate conceptual / how-to / reference content."""
+    def _audit_07_consistent_terminology(self, pages: list, all_content_lower: str) -> RuleResult:
+        """Rule 7: Consistent terminology.
+
+        Same term = same meaning across docs?
+        Merges old rules: R7 (terminology), R16 (anti-patterns), R12 (content types).
+        """
+        # Terminology consistency check
+        term_groups = [
+            (['workspace', 'organization', 'org', 'team', 'project'], 'workspace entity'),
+            (['token', 'api key', 'secret', 'credential'], 'authentication credential'),
+            (['endpoint', 'route', 'path'], 'API endpoint'),
+        ]
+
+        conflicts = 0
+        total_groups = 0
+        term_evidence = []
+        for terms, label in term_groups:
+            found = [t for t in terms if re.search(r'\b' + re.escape(t) + r'\b', all_content_lower)]
+            if len(found) >= 3:
+                total_groups += 1
+                conflicts += 1
+                term_evidence.append({
+                    'url': '',
+                    'snippet': f'Terminology conflict ({label}): uses {len(found)} synonyms — {", ".join(found[:4])}',
+                })
+            elif len(found) >= 1:
+                total_groups += 1
+
+        # Anti-pattern check (marketing language)
+        antipattern_re = re.compile(
+            r'\b(seamlessly|world[\s-]?class|next[\s-]?generation|cutting[\s-]?edge|'
+            r'unlock|leverage|synergy|revolutionary|best[\s-]?in[\s-]?class|'
+            r'game[\s-]?changing|disruptive|supercharge|contact\s+support)\b',
+            re.IGNORECASE
+        )
+        pages_with_antipatterns = 0
+        for page in pages:
+            content = page.content or ''
+            matches = antipattern_re.findall(content)
+            if matches:
+                pages_with_antipatterns += 1
+                if len(term_evidence) < 5:
+                    term_evidence.append({
+                        'url': getattr(page, 'url', ''),
+                        'snippet': f'Marketing language: "{matches[0]}"',
+                    })
+
+        # Content type separation check
         concept_markers = re.compile(r'\b(overview|concept|what\s+is|introduction|about)\b', re.IGNORECASE)
         howto_markers = re.compile(r'\b(how\s+to|guide|tutorial|step[\s-]+by[\s-]+step|walkthrough)\b', re.IGNORECASE)
         ref_markers = re.compile(r'\b(reference|api\s+ref|endpoint|schema|specification)\b', re.IGNORECASE)
-
         types_found = set()
         for page in pages:
             title = (page.title or '') + ' ' + (page.content or '')[:200]
@@ -611,303 +656,334 @@ class AgentReadinessAnalyzer:
             if ref_markers.search(title):
                 types_found.add('reference')
 
-        score = min(100, len(types_found) * 35)
-        finding = f"Content types detected: {', '.join(types_found) if types_found else 'unclear'}"
+        # Combined score: terminology (40%) + no antipatterns (30%) + content separation (30%)
+        if total_groups == 0:
+            term_score = 80
+        else:
+            term_score = round(((total_groups - conflicts) / total_groups) * 100)
+
+        antipattern_score = round(((len(pages) - pages_with_antipatterns) / len(pages)) * 100) if pages else 0
+        content_score = min(100, len(types_found) * 35)
+
+        score = round(term_score * 0.4 + antipattern_score * 0.3 + content_score * 0.3)
+        color = _score_to_color(score)
+
+        verdict_parts = []
+        if conflicts > 0:
+            verdict_parts.append(f'{conflicts} terminology conflict(s)')
+        if pages_with_antipatterns > 0:
+            verdict_parts.append(f'{pages_with_antipatterns} pages with marketing language')
+        content_desc = f'{len(types_found)}/3 content types separated'
+        verdict_parts.append(content_desc)
+        verdict = '; '.join(verdict_parts)
 
         return RuleResult(
-            rule_id=12,
-            name='Content Type Separation',
-            short_name='content_types',
-            category='accuracy',
+            rule_id=7,
+            name='Consistent Terminology',
+            short_name='consistent_terminology',
+            category='clarity',
             score=score,
-            status=self._score_to_status(score),
-            finding=finding,
+            status_color=color,
+            short_verdict=verdict,
+            evidence_found=term_evidence[:5],
+            why_it_matters='Inconsistent terminology confuses agents — if "token," "API key," and "credential" mean the same thing, agents may treat them as different concepts. Marketing language wastes agent context with no useful information.',
+            recommendation='Choose one term per concept and use it everywhere. Remove marketing language from technical docs. Separate conceptual, how-to, and reference content into distinct sections or pages.',
+            confidence='medium' if total_groups == 0 else 'high',
             pages_checked=len(pages),
-            pages_passing=len(types_found),
+            pages_passing=len(pages) - conflicts - pages_with_antipatterns,
+            status=_color_to_legacy_status(color),
+            finding=verdict,
         )
 
-    def _rule_13_version_clarity(self, pages: list) -> RuleResult:
-        """Rule 13: Version clarity — API/SDK version stated clearly."""
+    def _audit_08_versioning_freshness(self, pages: list) -> RuleResult:
+        """Rule 8: Versioning and freshness signals.
+
+        Are docs dated? Do they reference specific versions?
+        Merges old rules: R13 (version clarity) + R8 (frontmatter/metadata).
+        """
         version_patterns = re.compile(
             r'\b(v\d+\.?\d*|version\s+\d|api\s+v\d|sdk\s+v\d|'
             r'deprecated|sunset|migration|breaking\s+change)\b',
             re.IGNORECASE
         )
 
-        passing = sum(
-            1 for p in pages
-            if version_patterns.search(p.content or '')
-        )
+        pages_with_versions = 0
+        pages_with_metadata = 0
+        evidence = []
 
-        score = round(passing / len(pages) * 100) if pages else 0
-        # Cap at 90 because we can't verify correctness
-        score = min(score, 90)
-        return RuleResult(
-            rule_id=13,
-            name='Version Clarity',
-            short_name='versioning',
-            category='accuracy',
-            score=score,
-            status=self._score_to_status(score),
-            finding=f'{passing}/{len(pages)} pages include version information',
-            pages_checked=len(pages),
-            pages_passing=passing,
-        )
-
-    def _rule_14_decision_docs(self, pages: list, all_content_lower: str) -> RuleResult:
-        """Rule 14: Decision documentation ('when to use X vs Y')."""
-        decision_patterns = re.compile(
-            r'\b(when\s+to\s+use|vs\.?|versus|compared?\s+to|comparison|'
-            r'trade[\s-]?offs?|which\s+should|differences?\s+between)\b',
-            re.IGNORECASE
-        )
-
-        has_decision_docs = bool(decision_patterns.search(all_content_lower))
-        score = 75 if has_decision_docs else 30
-        finding = ('Decision/comparison documentation found'
-                   if has_decision_docs
-                   else 'No decision documentation found (e.g., "when to use X vs Y")')
-
-        return RuleResult(
-            rule_id=14,
-            name='Decision Documentation',
-            short_name='decision_docs',
-            category='citation_quality',
-            score=score,
-            status=self._score_to_status(score),
-            finding=finding,
-            pages_checked=len(pages),
-            pages_passing=1 if has_decision_docs else 0,
-        )
-
-    def _rule_15_safety_boundaries(self, pages: list, all_content_lower: str) -> RuleResult:
-        """Rule 15: Safety boundaries documented."""
-        safety_patterns = re.compile(
-            r'\b(warning|caution|danger|irreversible|destructive|'
-            r'cannot\s+be\s+undone|permanent|rate\s+limit|quota|'
-            r'billing|side\s+effect|dry[\s-]?run)\b',
-            re.IGNORECASE
-        )
-
-        passing = sum(
-            1 for p in pages
-            if safety_patterns.search(p.content or '')
-        )
-
-        # Many pages won't need safety docs, so score generously
-        has_any = passing > 0
-        score = 80 if has_any else 40
-        finding = (f'{passing} page(s) document safety boundaries (warnings, limits, irreversible actions)'
-                   if has_any
-                   else 'No safety boundaries documented (rate limits, destructive actions, etc.)')
-
-        return RuleResult(
-            rule_id=15,
-            name='Safety Boundaries',
-            short_name='safety',
-            category='structure',
-            score=score,
-            status=self._score_to_status(score),
-            finding=finding,
-            pages_checked=len(pages),
-            pages_passing=passing,
-        )
-
-    def _rule_16_no_anti_patterns(self, pages: list) -> RuleResult:
-        """Rule 16: No anti-patterns (marketing language, 'contact support')."""
-        antipattern_re = re.compile(
-            r'\b(seamlessly|world[\s-]?class|next[\s-]?generation|cutting[\s-]?edge|'
-            r'unlock|leverage|synergy|revolutionary|best[\s-]?in[\s-]?class|'
-            r'game[\s-]?changing|disruptive|supercharge|contact\s+support)\b',
-            re.IGNORECASE
-        )
-
-        passing = 0
         for page in pages:
             content = page.content or ''
-            matches = antipattern_re.findall(content)
-            if len(matches) == 0:
-                passing += 1
+            has_version = version_patterns.search(content)
+            has_frontmatter = content.strip().startswith('---')
+            has_meta = (getattr(page, 'description', None) and len(page.description) > 10) and (page.title and len(page.title) > 3)
 
-        score = round(passing / len(pages) * 100) if pages else 0
+            if has_version:
+                pages_with_versions += 1
+            if has_frontmatter or has_meta:
+                pages_with_metadata += 1
+
+            if not has_version and not has_frontmatter and not has_meta and len(evidence) < 5:
+                evidence.append({
+                    'url': getattr(page, 'url', ''),
+                    'snippet': 'No version info, dates, or metadata found',
+                })
+
+        # 60% version info, 40% metadata
+        version_score = min(90, round((pages_with_versions / len(pages)) * 100)) if pages else 0
+        meta_score = round((pages_with_metadata / len(pages)) * 100) if pages else 0
+        score = round(version_score * 0.6 + meta_score * 0.4)
+        color = _score_to_color(score)
+
+        verdict = f'{pages_with_versions}/{len(pages)} pages reference versions; {pages_with_metadata}/{len(pages)} have metadata'
+
         return RuleResult(
-            rule_id=16,
-            name='No Anti-Patterns',
-            short_name='no_antipatterns',
-            category='structure',
+            rule_id=8,
+            name='Versioning & Freshness',
+            short_name='versioning_freshness',
+            category='trust',
             score=score,
-            status=self._score_to_status(score),
-            finding=f'{passing}/{len(pages)} pages are free of marketing language and anti-patterns',
+            status_color=color,
+            short_verdict=verdict,
+            evidence_found=evidence,
+            why_it_matters='Agents need to know which API version or SDK version documentation refers to. Undated, unversioned docs lead agents to recommend deprecated methods or incompatible code.',
+            recommendation='Add version numbers to API references (e.g., "API v2"). Include last-updated dates. Mark deprecated features clearly. Add frontmatter or meta descriptions to every page.',
+            confidence='high',
             pages_checked=len(pages),
-            pages_passing=passing,
+            pages_passing=pages_with_versions,
+            status=_color_to_legacy_status(color),
+            finding=verdict,
         )
 
-    def _rule_17_retrieval_chunks(self, pages: list) -> RuleResult:
-        """Rule 17: Optimized for retrieval chunks (good heading density, reasonable section size)."""
-        good_pages = 0
-        for page in pages:
-            content = page.content or ''
-            word_count = len(content.split())
-            heading_count = len(page.heading_hierarchy or [])
+    def _audit_09_machine_readable(self, pages: list, all_content_lower: str) -> RuleResult:
+        """Rule 9: Machine-readable assets.
 
-            # Good: reasonable length with enough headings
-            if word_count < 100:
-                continue  # Too short
-            heading_density = heading_count / (word_count / 500)  # Headings per 500 words
-            if heading_density >= 0.8 and word_count <= 5000:
-                good_pages += 1
-            elif heading_density >= 0.5:
-                good_pages += 0.5  # Partial credit
-
-        score = round(good_pages / len(pages) * 100) if pages else 0
-        return RuleResult(
-            rule_id=17,
-            name='Retrieval-Chunk Optimized',
-            short_name='chunking',
-            category='context_utilization',
-            score=score,
-            status=self._score_to_status(score),
-            finding=f'{int(good_pages)}/{len(pages)} pages have good heading density for RAG chunking',
-            pages_checked=len(pages),
-            pages_passing=int(good_pages),
-        )
-
-    def _rule_18_intent_before_mechanics(self, pages: list) -> RuleResult:
-        """Rule 18: State intent before mechanics (explain WHY then HOW)."""
-        # Check if pages start with purpose/context before diving into code
-        good_pages = 0
-        for page in pages:
-            content = (page.content or '')[:500].lower()
-            # Good sign: starts with purpose/context language
-            intent_first = any(kw in content for kw in [
-                'this guide', 'this page', 'in this', 'learn how',
-                'you can use', 'allows you to', 'enables you to',
-                'to receive', 'to send', 'to create', 'to configure',
-                'purpose', 'overview', 'what you\'ll',
-            ])
-            if intent_first:
-                good_pages += 1
-
-        score = round(good_pages / len(pages) * 100) if pages else 0
-        return RuleResult(
-            rule_id=18,
-            name='Intent Before Mechanics',
-            short_name='intent_first',
-            category='accuracy',
-            score=score,
-            status=self._score_to_status(score),
-            finding=f'{good_pages}/{len(pages)} pages explain intent/purpose before diving into mechanics',
-            pages_checked=len(pages),
-            pages_passing=good_pages,
-        )
-
-    def _rule_19_state_transitions(self, pages: list, all_content_lower: str) -> RuleResult:
-        """Rule 19: Document state transitions & lifecycle."""
-        state_patterns = re.compile(
-            r'\b(state|lifecycle|status|transition|pending|active|'
-            r'completed|failed|draft|published|archived|workflow)\b',
+        OpenAPI specs, JSON schemas, llms.txt?
+        This is mostly NEW detection logic (not derived from old rules).
+        """
+        machine_readable_patterns = re.compile(
+            r'\b(openapi|swagger|json\s+schema|graphql\s+schema|'
+            r'api\s+specification|api\s+spec|raml|asyncapi)\b',
             re.IGNORECASE
         )
-        arrow_patterns = re.compile(r'(→|->|=>)')
+        llms_txt_pattern = re.compile(r'\bllms\.txt\b', re.IGNORECASE)
+        sitemap_pattern = re.compile(r'\bsitemap\.xml\b', re.IGNORECASE)
 
-        has_states = bool(state_patterns.search(all_content_lower))
-        has_transitions = bool(arrow_patterns.search(all_content_lower))
+        has_api_spec = bool(machine_readable_patterns.search(all_content_lower))
+        has_llms_txt = bool(llms_txt_pattern.search(all_content_lower))
+        has_sitemap = bool(sitemap_pattern.search(all_content_lower))
 
-        if has_states and has_transitions:
-            score = 85
-            finding = 'State transitions and lifecycle documentation found'
-        elif has_states:
-            score = 55
-            finding = 'State/status concepts mentioned but no clear transition documentation'
+        # Check for structured data in pages (JSON/YAML code blocks)
+        pages_with_structured = 0
+        for page in pages:
+            if page.code_blocks:
+                for cb in page.code_blocks:
+                    lang = (cb.get('language') or '').lower()
+                    if lang in ('json', 'yaml', 'yml', 'xml', 'graphql'):
+                        pages_with_structured += 1
+                        break
+
+        signals = sum([has_api_spec, has_llms_txt, has_sitemap, pages_with_structured > 0])
+        evidence = []
+
+        if not has_api_spec:
+            evidence.append({'url': '', 'snippet': 'No OpenAPI/Swagger specification detected'})
+        if not has_llms_txt:
+            evidence.append({'url': '', 'snippet': 'No llms.txt file referenced'})
+        if not has_sitemap:
+            evidence.append({'url': '', 'snippet': 'No sitemap.xml referenced'})
+
+        # Score based on signals found
+        if signals >= 3:
+            score = 90
+        elif signals == 2:
+            score = 70
+        elif signals == 1:
+            score = 45
         else:
-            score = 40  # Not all docs need this
-            finding = 'No state transition or lifecycle documentation found'
+            score = 20
+
+        color = _score_to_color(score)
+        found_items = []
+        if has_api_spec:
+            found_items.append('API spec')
+        if has_llms_txt:
+            found_items.append('llms.txt')
+        if has_sitemap:
+            found_items.append('sitemap.xml')
+        if pages_with_structured > 0:
+            found_items.append(f'{pages_with_structured} pages with structured data')
+
+        verdict = f'Machine-readable assets: {", ".join(found_items)}' if found_items else 'No machine-readable assets detected'
 
         return RuleResult(
-            rule_id=19,
-            name='State Transitions & Lifecycle',
-            short_name='state_transitions',
-            category='citation_quality',
+            rule_id=9,
+            name='Machine-Readable Assets',
+            short_name='machine_readable',
+            category='agent_compat',
             score=score,
-            status=self._score_to_status(score),
-            finding=finding,
+            status_color=color,
+            short_verdict=verdict,
+            evidence_found=evidence,
+            why_it_matters='Machine-readable formats (OpenAPI, JSON Schema, llms.txt) let agents understand your API programmatically — no guessing about parameter types, required fields, or valid values.',
+            recommendation='Publish an OpenAPI/Swagger spec for your API. Add an llms.txt file for AI agent discovery. Ensure sitemap.xml is available. Use JSON/YAML code blocks for data structures.',
+            confidence='medium',
             pages_checked=len(pages),
-            pages_passing=1 if has_states and has_transitions else 0,
+            pages_passing=pages_with_structured,
+            status=_color_to_legacy_status(color),
+            finding=verdict,
         )
 
-    def _rule_20_callouts(self, pages: list) -> RuleResult:
-        """Rule 20: Callouts & admonitions (warnings, tips, notes)."""
+    def _audit_10_semantic_structure(self, pages: list) -> RuleResult:
+        """Rule 10: Semantic and crawlable structure.
+
+        Clean URLs, heading anchors, no JS-only rendering?
+        Merges old rules: R20 (callouts), R15 (safety), R14 (decision docs).
+        """
+        # Check for callouts/admonitions (semantic markup)
         callout_patterns = re.compile(
             r'(⚠️|❌|💡|ℹ️|warning|caution|note|tip|important|info|'
             r':::warning|:::note|:::tip|:::info|'
             r'>\s*\*\*(warning|note|tip|important))',
             re.IGNORECASE
         )
-
-        passing = sum(
-            1 for p in pages
-            if callout_patterns.search(p.content or '')
+        # Safety boundaries
+        safety_patterns = re.compile(
+            r'\b(warning|caution|danger|irreversible|destructive|'
+            r'cannot\s+be\s+undone|permanent|rate\s+limit|quota|'
+            r'billing|side\s+effect|dry[\s-]?run)\b',
+            re.IGNORECASE
+        )
+        # Decision docs
+        decision_patterns = re.compile(
+            r'\b(when\s+to\s+use|vs\.?|versus|compared?\s+to|comparison|'
+            r'trade[\s-]?offs?|which\s+should|differences?\s+between)\b',
+            re.IGNORECASE
         )
 
-        score = round(passing / len(pages) * 100) if pages else 0
-        # Boost score since not every page needs callouts
-        score = min(100, score + 20)
+        pages_with_callouts = 0
+        pages_with_safety = 0
+        has_decisions = False
+        evidence = []
+
+        for page in pages:
+            content = page.content or ''
+            if callout_patterns.search(content):
+                pages_with_callouts += 1
+            if safety_patterns.search(content):
+                pages_with_safety += 1
+            if decision_patterns.search(content):
+                has_decisions = True
+
+        # Check URL quality (clean, no fragments-only pages)
+        clean_urls = 0
+        for page in pages:
+            url = getattr(page, 'url', '')
+            if url and '?' not in url and '#' not in url:
+                clean_urls += 1
+            elif url and len(evidence) < 5:
+                evidence.append({
+                    'url': url,
+                    'snippet': 'URL contains query parameters or fragments — may not be directly addressable',
+                })
+
+        # Good heading density (semantic structure)
+        well_structured = 0
+        for page in pages:
+            heading_count = len(page.heading_hierarchy or [])
+            word_count = len((page.content or '').split())
+            if word_count > 100 and heading_count >= 2:
+                well_structured += 1
+
+        # Combined score
+        callout_ratio = pages_with_callouts / len(pages) if pages else 0
+        url_ratio = clean_urls / len(pages) if pages else 0
+        structure_ratio = well_structured / len(pages) if pages else 0
+        safety_signal = 1.0 if pages_with_safety > 0 else 0.5
+        decision_signal = 1.0 if has_decisions else 0.7
+
+        score = round((
+            callout_ratio * 0.2 +
+            url_ratio * 0.3 +
+            structure_ratio * 0.3 +
+            safety_signal * 0.1 +
+            decision_signal * 0.1
+        ) * 100)
+        # Boost since not every page needs callouts
+        score = min(100, score + 10)
+        color = _score_to_color(score)
+
+        verdict_parts = [
+            f'{pages_with_callouts}/{len(pages)} pages use callouts/admonitions',
+            f'{clean_urls}/{len(pages)} clean URLs',
+            f'{well_structured}/{len(pages)} well-structured pages',
+        ]
+        if pages_with_safety > 0:
+            verdict_parts.append(f'{pages_with_safety} pages document safety boundaries')
+        if has_decisions:
+            verdict_parts.append('decision docs found')
+        verdict = '; '.join(verdict_parts)
+
         return RuleResult(
-            rule_id=20,
-            name='Callouts & Admonitions',
-            short_name='callouts',
-            category='structure',
+            rule_id=10,
+            name='Semantic & Crawlable Structure',
+            short_name='semantic_structure',
+            category='agent_compat',
             score=score,
-            status=self._score_to_status(score),
-            finding=f'{passing}/{len(pages)} pages use callouts/admonitions (warnings, tips, notes)',
+            status_color=color,
+            short_verdict=verdict,
+            evidence_found=evidence,
+            why_it_matters='Agents crawl and index your docs like search engines do. JS-only rendering, messy URLs, missing heading anchors, and no callouts all reduce discoverability and comprehension.',
+            recommendation='Use clean, descriptive URLs. Add callouts (note, warning, tip) for important information. Document safety boundaries (rate limits, destructive actions). Include "when to use X vs Y" comparisons.',
+            confidence='high',
             pages_checked=len(pages),
-            pages_passing=passing,
+            pages_passing=well_structured,
+            status=_color_to_legacy_status(color),
+            finding=verdict,
         )
 
     # =========================================================================
     # HELPERS
     # =========================================================================
 
-    def _score_to_status(self, score: int) -> str:
-        if score >= 70:
-            return 'pass'
-        elif score >= 40:
-            return 'warning'
-        return 'fail'
-
     def _generate_top_issues(self, rules: List[RuleResult]) -> List[dict]:
-        """Generate top issues from failing/warning rules, sorted by severity."""
+        """Generate top issues from RED/ORANGE rules, sorted by severity."""
+        # Sort: RED first (lowest scores), then ORANGE
+        color_priority = {'RED': 0, 'ORANGE': 1, 'GREEN': 2, 'GRAY': 3}
+        sorted_rules = sorted(rules, key=lambda r: (color_priority.get(r.status_color, 3), r.score))
+
         issues = []
-        for r in sorted(rules, key=lambda x: x.score):
-            if r.status in ('fail', 'warning'):
-                severity = 'high' if r.score < 40 else 'medium' if r.score < 70 else 'low'
+        for r in sorted_rules:
+            if r.status_color in ('RED', 'ORANGE'):
+                severity = 'high' if r.status_color == 'RED' else 'medium'
                 issues.append({
                     'category': r.category,
-                    'title': f'Rule {r.rule_id}: {r.name} — {r.finding}',
+                    'title': f'{r.name} — {r.short_verdict}',
                     'severity': severity,
                     'rule_id': r.rule_id,
                     'rule_name': r.short_name,
                     'score': r.score,
+                    'status_color': r.status_color,
                 })
 
         if not issues:
             issues.append({
                 'category': 'optimization',
-                'title': 'All rules passing — minor optimizations available for a perfect score',
+                'title': 'All rules passing — your docs are agent-ready',
                 'severity': 'low',
                 'rule_id': 0,
                 'rule_name': 'all_passing',
                 'score': 100,
+                'status_color': 'GREEN',
             })
 
-        return issues[:5]  # Top 5 issues
+        return issues[:5]
 
     def _empty_result(self) -> RuleAnalysisResult:
         return RuleAnalysisResult(
             rule_results=[],
             overall_score=0,
             grade='F',
-            components={k: 0 for k in COMPONENT_WEIGHTS},
+            components={},
             top_issues=[{
                 'category': 'crawling',
                 'title': 'No pages could be analyzed',
@@ -915,5 +991,6 @@ class AgentReadinessAnalyzer:
                 'rule_id': 0,
                 'rule_name': 'no_pages',
                 'score': 0,
+                'status_color': 'RED',
             }],
         )

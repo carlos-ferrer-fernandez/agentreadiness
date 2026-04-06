@@ -36,15 +36,17 @@ async def lifespan(app: FastAPI):
     await init_db()
     logger.info("Database initialized")
 
-    # Seed example agent pages and packages
+    # Seed example agent pages, packages, and audit examples
     from services.seed_examples import seed_example_pages
     from services.seed_packages import seed_example_packages
+    from services.seed_audit_examples import seed_audit_examples
     from database import async_session_factory
     async with async_session_factory() as db:
         await seed_example_pages(db)
         await seed_example_packages(db)
         await db.commit()
-    logger.info("Example agent pages and packages seeded")
+    await seed_audit_examples()
+    logger.info("Example agent pages, packages, and audit examples seeded")
 
     yield
     logger.info("Shutting down GrounDocs API...")

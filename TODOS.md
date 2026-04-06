@@ -47,6 +47,25 @@ worse than no hosting)
 
 ---
 
+### Public audit URL slug uniqueness
+**What:** When adding the `slug` column to Assessment for public URLs
+(groundocs.com/audit/{slug}), add a UNIQUE index to prevent slug collisions.
+
+**Why:** Without uniqueness, two companies with similar names could get the
+same slug, showing Company A's audit when Company B clicks their link.
+Silent data corruption.
+
+**Pros:** Prevents a class of bugs before they happen.
+**Cons:** Trivial, ~2 lines (unique index on column definition).
+
+**Context:** Flagged during eng review 2026-04-06. Must be included when
+the public audit URL feature (Step 13) is implemented.
+
+**Effort:** XS (human: ~5 min / CC: ~1 min) | **Priority:** P2
+**Depends on:** Public audit URL feature (Step 13 in plan)
+
+---
+
 ## P3 — Quality / Tech Debt
 
 ### Add regression tests for optimizer page selection

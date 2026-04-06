@@ -1,9 +1,9 @@
 """
 Assessments Router
 
-Public endpoints for the free assessment flow (no auth required).
-Evaluates documentation against the 20 agent-readiness rules derived
-from a multi-agent benchmark (Claude, GPT, Kimi, Grok, Deepseek, etc.).
+Public endpoints for the documentation audit flow (no auth required).
+Evaluates documentation against 10 agent-readiness audit rules that determine
+whether AI agents (Claude, OpenAI, Cursor, etc.) can effectively use the docs.
 """
 
 import asyncio
@@ -42,7 +42,7 @@ class AssessmentResponse(BaseModel):
     score: int
     grade: str
     components: dict
-    rule_results: list[dict]  # Per-rule breakdown (20 rules)
+    rule_results: list[dict]  # Per-rule breakdown (10 audit rules)
     query_count: int
     pass_rate: float
     avg_latency_ms: int
@@ -50,6 +50,7 @@ class AssessmentResponse(BaseModel):
     top_issues: list[dict]
     estimated_price_eur: int
     has_paid: bool
+    audit_version: int = 1
     optimization_status: Optional[str] = None
     optimization_progress: float = 0.0
     optimization_stage: Optional[str] = None
@@ -71,11 +72,10 @@ async def run_assessment(
     db: AsyncSession = Depends(get_db),
 ):
     """
-    Run a free public assessment on a documentation URL.
+    Run a documentation audit on a URL.
 
-    Crawls the site and evaluates it against the 20 agent-readiness rules
-    derived from benchmarking 8 major AI agents. Returns per-rule scores,
-    component scores, and an overall grade.
+    Crawls the site and evaluates it against 10 agent-readiness audit rules.
+    Returns per-rule scores with evidence, recommendations, and an overall grade.
     """
     from services.crawler.crawler import DocumentationCrawler
     from services.evaluator.rule_analyzer import AgentReadinessAnalyzer
@@ -106,15 +106,15 @@ async def run_assessment(
                 detail="Could not crawl the provided URL. Please check the URL and try again.",
             )
 
-        # Step 2: Analyze against 20 agent-readiness rules
+        # Step 2: Analyze against 10 agent-readiness audit rules
         analyzer = AgentReadinessAnalyzer()
         analysis = analyzer.analyze(pages)
 
         # Step 3: Calculate dynamic price based on doc size
         report_price = calculate_report_price(len(pages))
 
-        # Step 4: Compute query-equivalent stats (for backward compat)
-        rules_passing = sum(1 for r in analysis.rule_results if r.status == 'pass')
+        # Step 4: Compute pass rate (GREEN rules / total rules)
+        rules_passing = sum(1 for r in analysis.rule_results if r.status_color == 'GREEN')
         pass_rate = rules_passing / len(analysis.rule_results) if analysis.rule_results else 0.0
 
         # Step 5: Persist assessment
@@ -128,12 +128,13 @@ async def run_assessment(
             grade=analysis.grade,
             components=analysis.components,
             rule_results=[r.to_dict() for r in analysis.rule_results],
-            query_count=len(analysis.rule_results),  # 20 rules evaluated
+            query_count=len(analysis.rule_results),  # 10 audit rules
             pass_rate=pass_rate,
-            avg_latency_ms=0,  # Not applicable for rule-based analysis
+            avg_latency_ms=0,
             page_count=len(pages),
             top_issues=analysis.top_issues,
             estimated_price_eur=report_price,
+            audit_version=2,
         )
         db.add(assessment)
         await db.flush()
@@ -370,6 +371,7 @@ def _build_response(assessment: Assessment) -> AssessmentResponse:
         top_issues=assessment.top_issues,
         estimated_price_eur=assessment.estimated_price_eur,
         has_paid=assessment.has_paid,
+        audit_version=getattr(assessment, 'audit_version', 1) or 1,
         optimization_status=assessment.optimization_status,
         optimization_progress=assessment.optimization_progress,
         optimization_stage=assessment.optimization_stage,

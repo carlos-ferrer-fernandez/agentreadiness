@@ -71,6 +71,7 @@ async def init_db():
         ("assessments", "optimization_error", "TEXT"),
         ("assessments", "optimization_zip_path", "VARCHAR(500)"),
         ("assessments", "optimization_docs", "TEXT"),  # JSON — optimized content stored in DB
+        ("assessments", "audit_version", "INTEGER DEFAULT 1"),
     ]
     async with engine.begin() as conn:
         for table, column, col_type in _migration_columns:

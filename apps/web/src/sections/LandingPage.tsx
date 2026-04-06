@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react'
+import { useState, useRef } from 'react'
 import { motion, useInView } from 'framer-motion'
 import { useNavigate, Link } from 'react-router-dom'
 import {
@@ -17,10 +17,12 @@ import {
   ShieldAlert,
   Loader2,
   Check,
+  Search,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { packagesApi } from '@/lib/api'
+import { assessmentsApi } from '@/lib/api'
+import { useAssessmentStore } from '@/store/assessment'
 
 // ------------------------------------------------------------------
 // Fade-in-on-scroll wrapper
@@ -46,21 +48,20 @@ function FadeIn({ children, className = '', delay = 0 }: {
 }
 
 // ------------------------------------------------------------------
-// Shared form component
+// Audit form component
 // ------------------------------------------------------------------
-function GenerateForm({ id, buttonLabel = 'Generate Free Preview' }: {
+function AuditForm({ id, buttonLabel = 'Audit Your Docs' }: {
   id?: string
   buttonLabel?: string
 }) {
   const navigate = useNavigate()
-  const [productName, setProductName] = useState('')
+  const { startAssessment, setAssessmentStage, setAssessmentResult, setAssessmentError } = useAssessmentStore()
   const [docsUrl, setDocsUrl] = useState('')
   const [email, setEmail] = useState('')
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   const validate = () => {
-    if (!productName.trim()) return 'Product name is required'
     if (!docsUrl.trim() || !docsUrl.startsWith('http')) return 'Enter a valid URL starting with http'
     if (!email.trim() || !email.includes('@') || !email.includes('.')) return 'Enter a valid email'
     return null
@@ -75,27 +76,49 @@ function GenerateForm({ id, buttonLabel = 'Generate Free Preview' }: {
     }
     setError(null)
     setLoading(true)
+    startAssessment()
+    setAssessmentStage(1)
+
     try {
-      const res = await packagesApi.generate({
-        product_name: productName.trim(),
-        docs_url: docsUrl.trim(),
+      const res = await assessmentsApi.analyze({
+        url: docsUrl.trim(),
         email: email.trim(),
       })
-      navigate(`/packages/${res.data.slug}`)
+
+      const data = res.data
+      setAssessmentResult({
+        id: data.id,
+        url: data.url,
+        siteName: data.site_name,
+        score: data.score,
+        grade: data.grade,
+        components: data.components,
+        ruleResults: data.rule_results,
+        queryCount: data.query_count,
+        passRate: data.pass_rate,
+        avgLatencyMs: data.avg_latency_ms,
+        pageCount: data.page_count,
+        topIssues: data.top_issues as Array<{ category: string; title: string; severity: 'high' | 'medium' | 'low'; rule_id?: number; score?: number }>,
+        estimatedPriceEur: data.estimated_price_eur,
+        hasPaid: data.has_paid,
+        optimizationStatus: data.optimization_status,
+        optimizationProgress: data.optimization_progress || 0,
+        optimizationStage: data.optimization_stage || null,
+        optimizationMetadata: data.optimization_metadata || null,
+        createdAt: data.created_at,
+      })
+      navigate('/assessment')
     } catch (err: any) {
-      setError(err?.response?.data?.detail || 'Something went wrong. Please try again.')
+      const detail = err?.response?.data?.detail
+      const message = detail || 'Something went wrong. Please try again.'
+      setError(message)
+      setAssessmentError(message)
       setLoading(false)
     }
   }
 
   return (
     <form id={id} onSubmit={handleSubmit} className="space-y-3">
-      <Input
-        placeholder="e.g. Stripe, Notion, Vercel"
-        value={productName}
-        onChange={(e) => setProductName(e.target.value)}
-        className="h-11 bg-white border-[#E2E2DC] rounded-lg text-[15px] placeholder:text-[#A1A1AA]"
-      />
       <Input
         placeholder="https://docs.example.com"
         value={docsUrl}
@@ -110,17 +133,19 @@ function GenerateForm({ id, buttonLabel = 'Generate Free Preview' }: {
         className="h-11 bg-white border-[#E2E2DC] rounded-lg text-[15px] placeholder:text-[#A1A1AA]"
       />
       {error && (
-        <p className="text-sm text-[#B91C1C]">{error}</p>
+        <p className="text-sm text-red-600">{error}</p>
       )}
       <Button
         type="submit"
         disabled={loading}
-        className="w-full h-12 bg-[#1A7A4C] hover:bg-[#145E3A] text-white rounded-lg text-[15px] font-semibold"
+        className="w-full h-11 bg-[#1A7A4C] hover:bg-[#145E3A] text-white rounded-lg text-[15px] font-medium"
       >
         {loading ? (
           <Loader2 className="w-4 h-4 animate-spin mr-2" />
-        ) : null}
-        {buttonLabel}
+        ) : (
+          <Search className="w-4 h-4 mr-2" />
+        )}
+        {loading ? 'Auditing...' : buttonLabel}
         {!loading && <ArrowRight className="w-4 h-4 ml-2" />}
       </Button>
     </form>
@@ -128,29 +153,19 @@ function GenerateForm({ id, buttonLabel = 'Generate Free Preview' }: {
 }
 
 // ------------------------------------------------------------------
-// Best practices data
+// 10 audit rules data
 // ------------------------------------------------------------------
-const BEST_PRACTICES = [
-  { icon: Eye, title: 'Write for the machine reader first', desc: 'Agents parse structure, not vibes' },
-  { icon: BookOpen, title: 'Make every section self-contained', desc: 'No "see above" or "as mentioned earlier"' },
-  { icon: FileCheck, title: 'State prerequisites explicitly', desc: "Agents can't infer what's \"obvious\"" },
-  { icon: Code2, title: 'Show complete, runnable code', desc: 'Agents execute literally, not conceptually' },
-  { icon: AlertOctagon, title: 'Document every error code', desc: 'Agents need to handle failures without guessing' },
-  { icon: Table2, title: 'Use tables for parameters', desc: 'Structured data beats prose for machines' },
-  { icon: Layers, title: 'Separate concepts from procedures', desc: 'Clear action paths, not mixed narratives' },
-  { icon: Code2, title: 'Include input/output examples', desc: 'Agents learn patterns from concrete data' },
-  { icon: ShieldAlert, title: 'Define constraints and limits', desc: 'Rate limits, size caps, permissions — be explicit' },
-  { icon: Link2, title: 'Link to canonical references', desc: 'Give agents verifiable source-of-truth URLs' },
-]
-
-// ------------------------------------------------------------------
-// Hardcoded example pages (fallback)
-// ------------------------------------------------------------------
-const EXAMPLE_PAGES = [
-  { slug: 'stripe', product_name: 'Stripe', desc: 'Payment processing APIs — overview, agent guide, and getting started', page_count: 12 },
-  { slug: 'vercel', product_name: 'Vercel', desc: 'Deployment platform — deploy, domains, and environment workflows', page_count: 10 },
-  { slug: 'notion', product_name: 'Notion', desc: 'Workspace API — pages, databases, and search reference', page_count: 9 },
-  { slug: 'slack', product_name: 'Slack', desc: 'Messaging platform — messages, channels, and bot setup', page_count: 9 },
+const AUDIT_RULES = [
+  { icon: BookOpen, title: 'Self-contained sections', desc: 'Can an agent use a section without needing 3 other pages?' },
+  { icon: Eye, title: 'Clear headings & hierarchy', desc: 'Do headings describe what the section actually covers?' },
+  { icon: Table2, title: 'Structured parameters & fields', desc: 'Are API params in tables, not buried in prose?' },
+  { icon: Code2, title: 'Runnable examples', desc: 'Are there copy-paste-ready code blocks with expected outputs?' },
+  { icon: FileCheck, title: 'Explicit prerequisites', desc: 'Does each guide state what\'s needed before starting?' },
+  { icon: AlertOctagon, title: 'Error handling guidance', desc: 'Are common errors and fixes documented?' },
+  { icon: Layers, title: 'Consistent terminology', desc: 'Same term = same meaning across all docs?' },
+  { icon: ShieldAlert, title: 'Versioning & freshness', desc: 'Are docs dated? Do they reference specific versions?' },
+  { icon: Code2, title: 'Machine-readable assets', desc: 'OpenAPI specs, JSON schemas, llms.txt?' },
+  { icon: Link2, title: 'Semantic & crawlable structure', desc: 'Clean URLs, heading anchors, no JS-only rendering?' },
 ]
 
 // ------------------------------------------------------------------
@@ -158,25 +173,6 @@ const EXAMPLE_PAGES = [
 // ------------------------------------------------------------------
 export function LandingPage() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
-  const [featuredPages, setFeaturedPages] = useState(EXAMPLE_PAGES)
-
-  useEffect(() => {
-    packagesApi.getExamples()
-      .then((res) => {
-        if (res.data && res.data.length > 0) {
-          const mapped = res.data.slice(0, 4).map((p: any) => ({
-            slug: p.slug,
-            product_name: p.product_name,
-            desc: `AI-ready documentation package for ${p.product_name}`,
-            page_count: p.page_count || 0,
-          }))
-          setFeaturedPages(mapped)
-        }
-      })
-      .catch(() => {
-        // keep hardcoded fallback
-      })
-  }, [])
 
   const scrollToHero = () => {
     document.getElementById('hero-form')?.scrollIntoView({ behavior: 'smooth' })
@@ -200,11 +196,8 @@ export function LandingPage() {
 
           {/* Desktop links */}
           <div className="hidden md:flex items-center gap-6">
-            <a href="#examples" className="text-sm text-[#71717A] hover:text-[#18181B] transition-colors">
-              Examples
-            </a>
-            <a href="#practices" className="text-sm text-[#71717A] hover:text-[#18181B] transition-colors">
-              Best Practices
+            <a href="#rules" className="text-sm text-[#71717A] hover:text-[#18181B] transition-colors">
+              10 Rules
             </a>
             <a href="#pricing" className="text-sm text-[#71717A] hover:text-[#18181B] transition-colors">
               Pricing
@@ -217,7 +210,7 @@ export function LandingPage() {
               onClick={scrollToHero}
               className="bg-[#1A7A4C] hover:bg-[#145E3A] text-white rounded-lg text-sm"
             >
-              Get Free Preview
+              Audit Your Docs
             </Button>
           </div>
 
@@ -238,15 +231,14 @@ export function LandingPage() {
             transition={{ duration: 0.2 }}
             className="md:hidden bg-white border-b border-[#E2E2DC] px-4 pb-4 space-y-3"
           >
-            <a href="#examples" onClick={() => setMobileMenuOpen(false)} className="block text-sm py-2 text-[#71717A]">Examples</a>
-            <a href="#practices" onClick={() => setMobileMenuOpen(false)} className="block text-sm py-2 text-[#71717A]">Best Practices</a>
+            <a href="#rules" onClick={() => setMobileMenuOpen(false)} className="block text-sm py-2 text-[#71717A]">10 Rules</a>
             <a href="#pricing" onClick={() => setMobileMenuOpen(false)} className="block text-sm py-2 text-[#71717A]">Pricing</a>
             <Link to="/blog" onClick={() => setMobileMenuOpen(false)} className="block text-sm py-2 text-[#71717A]">Blog</Link>
             <Button
               onClick={scrollToHero}
               className="w-full bg-[#1A7A4C] hover:bg-[#145E3A] text-white rounded-lg text-sm"
             >
-              Get Free Preview
+              Audit Your Docs
             </Button>
           </motion.div>
         )}
@@ -265,12 +257,11 @@ export function LandingPage() {
               transition={{ duration: 0.6, ease: [0, 0, 0.2, 1] }}
             >
               <h1 className="font-serif text-[42px] sm:text-[54px] leading-[1.0] tracking-[-0.02em] mb-5">
-                Make your product legible to AI
+                Is your documentation ready for AI agents?
               </h1>
               <p className="text-lg text-[#71717A] leading-relaxed max-w-[540px]">
-                GrounDocs turns your existing docs into a multi-page AI-ready
-                documentation package &mdash; optimized for Claude, OpenAI, Cursor,
-                and agent builders.
+                GrounDocs audits your docs against 10 rules that determine whether
+                Claude, OpenAI, Cursor, and agent builders can use your product.
               </p>
             </motion.div>
 
@@ -281,9 +272,9 @@ export function LandingPage() {
               transition={{ duration: 0.6, delay: 0.15, ease: [0, 0, 0.2, 1] }}
             >
               <div className="bg-white rounded-2xl shadow-[0_4px_12px_rgba(24,24,27,0.08),0_2px_4px_rgba(24,24,27,0.04)] p-6 sm:p-8">
-                <GenerateForm id="hero-form" />
+                <AuditForm id="hero-form" />
                 <p className="text-xs text-[#A1A1AA] text-center mt-4">
-                  Free draft preview. No credit card required.
+                  Free instant audit. No credit card required.
                 </p>
               </div>
             </motion.div>
@@ -338,16 +329,16 @@ export function LandingPage() {
           <div className="grid sm:grid-cols-3 gap-6">
             {[
               {
-                title: "Agents don't scroll",
-                body: 'They need self-contained answers, not breadcrumb trails across dozens of pages.',
+                title: "Agents can't guess prerequisites",
+                body: 'They need explicit setup steps, not "simply configure your environment" hand-waving.',
               },
               {
                 title: 'Agents take instructions literally',
-                body: 'Vague language like "simply configure" means nothing to a machine that needs exact steps.',
+                body: 'Incomplete code examples, missing imports, and "click here" links break agent workflows.',
               },
               {
-                title: 'Agents need structure',
-                body: 'Marketing copy, scattered links, and ambiguous steps break agent workflows.',
+                title: "You don't know what's broken",
+                body: 'Your docs look fine to humans. But agents are silently failing. You need an audit.',
               },
             ].map((card, i) => (
               <FadeIn key={card.title} delay={i * 0.1}>
@@ -368,7 +359,7 @@ export function LandingPage() {
         <div className="max-w-[1100px] mx-auto px-4 sm:px-6">
           <FadeIn>
             <h2 className="font-serif text-3xl sm:text-[38px] leading-[1.15] tracking-[-0.01em] text-center mb-4">
-              Three steps to your AI-ready package
+              How it works
             </h2>
           </FadeIn>
 
@@ -376,18 +367,18 @@ export function LandingPage() {
             {[
               {
                 step: '1',
-                title: 'Submit your docs',
-                body: 'We crawl and analyze your documentation, extracting the content AI agents actually need.',
+                title: 'Enter your docs URL',
+                body: 'We crawl your documentation pages, analyzing content, structure, code blocks, and metadata.',
               },
               {
                 step: '2',
-                title: 'AI generates your package',
-                body: 'We generate 8-12 optimized pages: overview, agent guide, getting started, auth, workflows, and more.',
+                title: 'We audit against 10 rules',
+                body: 'Each rule checks a specific dimension: self-containment, headings, parameters, code quality, errors, and more.',
               },
               {
                 step: '3',
-                title: 'Preview and unlock',
-                body: 'Preview 3 pages free. Unlock the full package for $99 — hosted pages plus a downloadable ZIP.',
+                title: 'Get your scorecard',
+                body: 'Instant RED/ORANGE/GREEN results. Unlock the full report ($99) for evidence and fix recommendations.',
               },
             ].map((item, i) => (
               <FadeIn key={item.step} delay={i * 0.1}>
@@ -405,73 +396,23 @@ export function LandingPage() {
       </section>
 
       {/* ============================================================ */}
-      {/*  EXAMPLE PAGES                                               */}
+      {/*  10 AUDIT RULES                                              */}
       {/* ============================================================ */}
-      <section id="examples" className="py-16 sm:py-20 border-t border-[#E2E2DC]">
+      <section id="rules" className="py-16 sm:py-20 border-t border-[#E2E2DC]">
         <div className="max-w-[1100px] mx-auto px-4 sm:px-6">
           <FadeIn>
             <div className="text-center mb-12">
               <h2 className="font-serif text-3xl sm:text-[38px] leading-[1.15] tracking-[-0.01em] mb-3">
-                See it in action
+                The 10 audit rules
               </h2>
               <p className="text-[#71717A] text-lg">
-                Documentation packages we've built for well-known products
-              </p>
-            </div>
-          </FadeIn>
-
-          <div className="grid sm:grid-cols-2 gap-5">
-            {featuredPages.map((page, i) => (
-              <FadeIn key={page.slug} delay={i * 0.08}>
-                <Link
-                  to={`/packages/${page.slug}/overview`}
-                  className="group block bg-white rounded-xl p-6 shadow-[0_1px_3px_rgba(24,24,27,0.06),0_1px_2px_rgba(24,24,27,0.04)] border border-[#E2E2DC] hover:shadow-[0_4px_12px_rgba(24,24,27,0.08),0_2px_4px_rgba(24,24,27,0.04)] hover:border-[#1A7A4C]/30 transition-all duration-200"
-                >
-                  <div className="flex items-center gap-3 mb-3">
-                    <img
-                      src={`https://logo.clearbit.com/${page.product_name.toLowerCase()}.com`}
-                      alt={page.product_name}
-                      className="w-8 h-8 rounded-lg"
-                      onError={(e) => {
-                        (e.target as HTMLImageElement).style.display = 'none'
-                      }}
-                    />
-                    <h3 className="font-semibold text-[17px]">{page.product_name}</h3>
-                  </div>
-                  <p className="text-sm text-[#71717A] mb-4">{page.desc}</p>
-                  <div className="flex items-center justify-between">
-                    <span className="text-sm text-[#1A7A4C] font-medium group-hover:translate-x-0.5 transition-transform inline-flex items-center gap-1">
-                      View Package <ArrowRight className="w-3.5 h-3.5" />
-                    </span>
-                    {(page as any).page_count > 0 && (
-                      <span className="text-xs text-[#A1A1AA]">{(page as any).page_count} pages</span>
-                    )}
-                  </div>
-                </Link>
-              </FadeIn>
-            ))}
-          </div>
-        </div>
-      </section>
-
-      {/* ============================================================ */}
-      {/*  10 BEST PRACTICES                                           */}
-      {/* ============================================================ */}
-      <section id="practices" className="py-16 sm:py-20 border-t border-[#E2E2DC]">
-        <div className="max-w-[1100px] mx-auto px-4 sm:px-6">
-          <FadeIn>
-            <div className="text-center mb-12">
-              <h2 className="font-serif text-3xl sm:text-[38px] leading-[1.15] tracking-[-0.01em] mb-3">
-                What makes a great /agents page
-              </h2>
-              <p className="text-[#71717A] text-lg">
-                The principles behind every page we generate
+                What we check to determine if your docs are agent-ready
               </p>
             </div>
           </FadeIn>
 
           <div className="grid sm:grid-cols-2 gap-x-8 gap-y-5 max-w-[900px] mx-auto">
-            {BEST_PRACTICES.map((item, i) => (
+            {AUDIT_RULES.map((item, i) => (
               <FadeIn key={item.title} delay={i * 0.04}>
                 <div className="flex gap-4 items-start">
                   <div className="flex-shrink-0 w-9 h-9 rounded-lg bg-[#F3F3F0] flex items-center justify-center">
@@ -503,19 +444,19 @@ export function LandingPage() {
             {/* Free tier */}
             <FadeIn delay={0}>
               <div className="bg-white rounded-xl p-6 sm:p-8 shadow-[0_1px_3px_rgba(24,24,27,0.06),0_1px_2px_rgba(24,24,27,0.04)] border border-[#E2E2DC]">
-                <h3 className="font-semibold text-[17px] mb-1">Free Preview</h3>
-                <p className="text-sm text-[#71717A] mb-5">Preview 3 pages from your package</p>
+                <h3 className="font-semibold text-[17px] mb-1">Free Audit</h3>
+                <p className="text-sm text-[#71717A] mb-5">Instant scores + top 3 issues</p>
                 <div className="mb-6">
                   <span className="text-3xl font-serif">$0</span>
                 </div>
                 <ul className="space-y-2.5 text-sm text-[#71717A]">
                   <li className="flex items-start gap-2">
                     <Check className="w-4 h-4 text-[#1A7A4C] mt-0.5 flex-shrink-0" />
-                    Overview, Agent Guide, Getting Started
+                    10-rule scorecard (RED/ORANGE/GREEN)
                   </li>
                   <li className="flex items-start gap-2">
                     <Check className="w-4 h-4 text-[#1A7A4C] mt-0.5 flex-shrink-0" />
-                    See your full page map
+                    Top 3 issues identified
                   </li>
                   <li className="flex items-start gap-2">
                     <Check className="w-4 h-4 text-[#1A7A4C] mt-0.5 flex-shrink-0" />
@@ -531,8 +472,8 @@ export function LandingPage() {
                 <div className="absolute -top-3 left-6 bg-[#1A7A4C] text-white text-xs font-medium px-3 py-1 rounded-full">
                   Recommended
                 </div>
-                <h3 className="font-semibold text-[17px] mb-1">Full Package</h3>
-                <p className="text-sm text-[#71717A] mb-5">Complete AI-ready documentation</p>
+                <h3 className="font-semibold text-[17px] mb-1">Full Report</h3>
+                <p className="text-sm text-[#71717A] mb-5">Evidence + fix recommendations</p>
                 <div className="mb-6">
                   <span className="text-3xl font-serif">$99</span>
                   <span className="text-sm text-[#71717A] ml-1">one-time</span>
@@ -540,19 +481,19 @@ export function LandingPage() {
                 <ul className="space-y-2.5 text-sm text-[#71717A]">
                   <li className="flex items-start gap-2">
                     <Check className="w-4 h-4 text-[#1A7A4C] mt-0.5 flex-shrink-0" />
-                    8-12 optimized pages
+                    Per-rule evidence (exact URLs + snippets)
                   </li>
                   <li className="flex items-start gap-2">
                     <Check className="w-4 h-4 text-[#1A7A4C] mt-0.5 flex-shrink-0" />
-                    Hosted package with navigation
+                    Actionable fix recommendations
                   </li>
                   <li className="flex items-start gap-2">
                     <Check className="w-4 h-4 text-[#1A7A4C] mt-0.5 flex-shrink-0" />
-                    Downloadable ZIP with HTML + JSON
+                    Priority matrix + confidence scores
                   </li>
                 </ul>
                 <p className="text-xs text-[#A1A1AA] mt-5">
-                  Generate your package to get started
+                  Run a free audit first, then unlock the full report
                 </p>
               </div>
             </FadeIn>
@@ -567,13 +508,13 @@ export function LandingPage() {
         <div className="max-w-[520px] mx-auto px-4 sm:px-6">
           <FadeIn>
             <h2 className="font-serif text-3xl sm:text-[38px] leading-[1.15] tracking-[-0.01em] text-center mb-8">
-              Make your product AI-ready today
+              Audit your docs today
             </h2>
           </FadeIn>
 
           <FadeIn delay={0.1}>
             <div className="bg-white rounded-2xl shadow-[0_4px_12px_rgba(24,24,27,0.08),0_2px_4px_rgba(24,24,27,0.04)] p-6 sm:p-8">
-              <GenerateForm buttonLabel="Generate Free Preview" />
+              <AuditForm buttonLabel="Audit Your Docs" />
             </div>
           </FadeIn>
         </div>

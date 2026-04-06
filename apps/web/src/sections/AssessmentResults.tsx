@@ -14,15 +14,16 @@ import {
   AlertTriangle,
   ArrowRight,
   Download,
-  FileArchive,
   Loader2,
   Package,
-  Rocket,
-  FileCode,
   XCircle,
   AlertCircle,
   Check,
   RefreshCw,
+  ExternalLink,
+  Eye,
+  EyeOff,
+  Info,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -35,45 +36,39 @@ import { cn, getScoreInterpretation } from '@/lib/utils'
 import { useAssessmentStore } from '@/store/assessment'
 import { useUIStore } from '@/store'
 import { assessmentsApi, paymentsApi } from '@/lib/api'
+import type { RuleResult } from '@/lib/api'
 
-const componentLabels: Record<string, string> = {
-  accuracy: 'Answer Accuracy',
-  context_utilization: 'Context Retrieval',
-  citation_quality: 'Citation & Trust',
-  code_executability: 'Code Quality',
-  structure: 'Doc Structure',
+// Color system
+const colorConfig: Record<string, { bg: string; text: string; border: string; dot: string; label: string }> = {
+  RED: { bg: 'bg-red-50', text: 'text-red-700', border: 'border-red-200', dot: 'bg-red-500', label: 'Critical Gap' },
+  ORANGE: { bg: 'bg-orange-50', text: 'text-orange-700', border: 'border-orange-200', dot: 'bg-orange-500', label: 'Needs Improvement' },
+  GREEN: { bg: 'bg-green-50', text: 'text-green-700', border: 'border-green-200', dot: 'bg-green-500', label: 'Agent-Ready' },
+  GRAY: { bg: 'bg-gray-50', text: 'text-gray-600', border: 'border-gray-200', dot: 'bg-gray-400', label: 'Not Enough Data' },
 }
 
-const componentDescriptions: Record<string, string> = {
-  accuracy: 'Can AI agents answer correctly from your documentation?',
-  context_utilization: 'Can agents find the right information quickly?',
-  citation_quality: 'Can agents cite and trust your documentation?',
-  code_executability: 'Do your code examples actually work?',
-  structure: 'Is your documentation well-structured for machine parsing?',
+function getColor(rule: RuleResult) {
+  return rule.status_color || (rule.status === 'pass' ? 'GREEN' : rule.status === 'warning' ? 'ORANGE' : 'RED')
 }
 
-const deliverableFeatures = [
-  'Every page individually rewritten applying all 20 rules',
-  'Structured markdown files, ready to deploy',
-  'Self-contained sections for RAG retrieval',
-  'Complete code examples with imports and expected outputs',
-  'Structured parameter tables (not prose)',
-  'Error documentation with codes, causes, and fixes',
-  'llms.txt file generated as agent entry point',
-  'Download as ZIP, deploy in minutes',
-]
-
-function RuleStatusIcon({ status }: { status: string }) {
-  if (status === 'pass') return <Check className="w-4 h-4 text-green-600" />
-  if (status === 'warning') return <AlertCircle className="w-4 h-4 text-yellow-600" />
+function RuleStatusIcon({ color }: { color: string }) {
+  if (color === 'GREEN') return <Check className="w-4 h-4 text-green-600" />
+  if (color === 'ORANGE') return <AlertCircle className="w-4 h-4 text-orange-600" />
+  if (color === 'GRAY') return <Info className="w-4 h-4 text-gray-400" />
   return <XCircle className="w-4 h-4 text-red-500" />
 }
 
-function RuleStatusBadge({ status }: { status: string }) {
-  if (status === 'pass') return <Badge className="bg-green-100 text-green-800 border-green-200">Pass</Badge>
-  if (status === 'warning') return <Badge className="bg-yellow-100 text-yellow-800 border-yellow-200">Needs Work</Badge>
-  return <Badge variant="destructive">Fail</Badge>
+function RuleStatusBadge({ color }: { color: string }) {
+  const cfg = colorConfig[color] || colorConfig.GRAY
+  return <Badge className={cn(cfg.bg, cfg.text, cfg.border)}>{cfg.label}</Badge>
 }
+
+const deliverableFeatures = [
+  'Per-rule evidence: exact URLs and content snippets that fail each rule',
+  'Actionable recommendations for every rule',
+  'Priority matrix: fix RED issues first, then ORANGE',
+  'Confidence scores showing how reliable each finding is',
+  'Exportable audit report you can share with your team',
+]
 
 export function AssessmentResults() {
   const navigate = useNavigate()
@@ -142,7 +137,7 @@ export function AssessmentResults() {
           markAsPaid()
           addNotification({
             type: 'success',
-            message: 'Payment successful! Your optimized docs are being generated...',
+            message: 'Payment successful! Full audit report unlocked.',
           })
           window.history.replaceState({}, '', window.location.pathname)
         }
@@ -161,9 +156,9 @@ export function AssessmentResults() {
     return (
       <div className="min-h-screen flex items-center justify-center bg-background">
         <div className="text-center">
-          <h1 className="text-2xl font-bold mb-4">No Assessment Found</h1>
-          <p className="text-muted-foreground mb-6">Start a new assessment to see your results.</p>
-          <Button onClick={() => navigate('/')}>Start Assessment</Button>
+          <h1 className="text-2xl font-bold mb-4">No Audit Found</h1>
+          <p className="text-muted-foreground mb-6">Start a new audit to see your results.</p>
+          <Button onClick={() => navigate('/')}>Audit Your Docs</Button>
         </div>
       </div>
     )
@@ -206,14 +201,12 @@ export function AssessmentResults() {
       hidePaywallModal()
 
       if (promoResponse.data.free) {
-        // 100% off — no Stripe, optimization already queued by backend
         markAsPaid()
         addNotification({
           type: 'success',
-          message: 'Promo applied! Generating your /agents page now...',
+          message: 'Promo applied! Full audit report unlocked.',
         })
       } else {
-        // Discounted price — still go through Stripe
         const discountedPrice = promoResponse.data.discounted_price_eur
         addNotification({
           type: 'success',
@@ -243,7 +236,6 @@ export function AssessmentResults() {
   const {
     score,
     grade,
-    components,
     ruleResults,
     siteName,
     url,
@@ -259,31 +251,18 @@ export function AssessmentResults() {
   const isOptimizationDone = hasPaid && optimizationStatus === 'complete'
   const isOptimizationFailed = hasPaid && optimizationStatus === 'failed'
 
-  const passingRules = rules.filter(r => r.status === 'pass').length
-  const warningRules = rules.filter(r => r.status === 'warning').length
-  const failingRules = rules.filter(r => r.status === 'fail').length
+  // Color-based counts
+  const greenRules = rules.filter(r => getColor(r) === 'GREEN').length
+  const orangeRules = rules.filter(r => getColor(r) === 'ORANGE').length
+  const redRules = rules.filter(r => getColor(r) === 'RED').length
+  const grayRules = rules.filter(r => getColor(r) === 'GRAY').length
 
-  const getFOMOMessage = (score: number): string => {
-    if (score >= 90) return 'Good position, but your competitors are catching up. Stay ahead.'
-    if (score >= 80) return 'Solid foundation, but gaps are costing you agent recommendations.'
-    if (score >= 70) return 'Below average. AI agents are likely recommending your competitors instead.'
-    if (score >= 60) return 'Concerning. You\'re effectively invisible to most AI agents right now.'
-    return 'Critical. AI agents cannot meaningfully interact with your documentation.'
-  }
-
-  const getOptimizationStageLabel = () => {
-    const stage = currentAssessment.optimizationStage || ''
-    if (stage.startsWith('crawling')) {
-      // Stage format: "crawling (3/10 pages)" or just "crawling"
-      const match = stage.match(/\((\d+)\/(\d+)/)
-      if (match) return `Crawling your documentation... (${match[1]} of ${match[2]} pages found)`
-      return 'Crawling your documentation...'
-    }
-    if (stage === 'analyzing') return 'Analyzing against 20 agent-readiness rules...'
-    if (stage === 'optimizing') return 'Rewriting pages for AI agents...'
-    if (stage === 'generating_llms_txt') return 'Generating llms.txt entry point...'
-    if (stage === 'finalizing') return 'Packaging your optimized docs...'
-    return 'Generating your optimized documentation...'
+  const getFOMOMessage = (): string => {
+    if (redRules === 0 && orangeRules === 0) return 'Your docs are agent-ready. Unlock the full report to see evidence and recommendations.'
+    if (redRules >= 3) return 'Critical: AI agents cannot meaningfully use your documentation. Multiple rules are failing.'
+    if (redRules >= 1) return 'AI agents are hitting critical gaps in your docs. Fix these to get recommended by Claude, Cursor, and others.'
+    if (orangeRules >= 3) return 'Your docs work but have significant gaps. Agents are likely recommending competitors with better docs.'
+    return 'Good foundation, but gaps remain. Unlock the full report to see exactly what to fix.'
   }
 
   return (
@@ -299,7 +278,7 @@ export function AssessmentResults() {
               <span className="text-xl font-bold">GrounDocs</span>
             </div>
             <Button variant="outline" size="sm" onClick={() => navigate('/')}>
-              New Assessment
+              New Audit
             </Button>
           </div>
         </div>
@@ -309,7 +288,7 @@ export function AssessmentResults() {
         {/* Results Header */}
         <div className="mb-8">
           <div className="flex items-center gap-2 mb-2">
-            <Badge variant="outline" className="text-xs">20 Rules Evaluated</Badge>
+            <Badge variant="outline" className="text-xs">10 Audit Rules</Badge>
             <span className="text-sm text-muted-foreground">
               {new Date(currentAssessment.createdAt).toLocaleDateString()}
             </span>
@@ -335,9 +314,9 @@ export function AssessmentResults() {
             <div className="flex items-center gap-3 mb-4">
               <Loader2 className="w-5 h-5 text-primary animate-spin" />
               <div>
-                <p className="font-medium">{getOptimizationStageLabel()}</p>
+                <p className="font-medium">Generating your full audit report...</p>
                 <p className="text-xs text-muted-foreground">
-                  Applying all 20 rules to every page. This usually takes 2-5 minutes.
+                  This usually takes 1-2 minutes.
                 </p>
               </div>
             </div>
@@ -358,16 +337,15 @@ export function AssessmentResults() {
                   <Package className="w-5 h-5 text-green-600" />
                 </div>
                 <div>
-                  <p className="font-medium text-green-900">Your optimized documentation is ready!</p>
+                  <p className="font-medium text-green-900">Your full audit report is ready!</p>
                   <p className="text-sm text-muted-foreground">
-                    {optimizationMetadata?.pages_optimized || pageCount} pages rewritten with all 20 rules applied.
-                    Includes llms.txt agent entry point.
+                    {optimizationMetadata?.pages_optimized || pageCount} pages audited with detailed evidence and recommendations.
                   </p>
                 </div>
               </div>
               <Button onClick={handleDownload} className="bg-green-600 hover:bg-green-700">
                 <Download className="w-4 h-4 mr-2" />
-                Download ZIP
+                Download Report
               </Button>
             </div>
           </motion.div>
@@ -383,7 +361,7 @@ export function AssessmentResults() {
             <div className="flex items-start gap-3">
               <AlertTriangle className="w-5 h-5 text-destructive flex-shrink-0 mt-0.5" />
               <div className="flex-1">
-                <p className="font-medium text-sm">Optimization failed. You can retry or contact support.</p>
+                <p className="font-medium text-sm">Report generation failed. You can retry or contact support.</p>
                 <p className="text-xs text-muted-foreground mt-1">
                   Your payment is safe. We'll either fix this or issue a full refund.
                 </p>
@@ -410,7 +388,7 @@ export function AssessmentResults() {
                   ) : (
                     <RefreshCw className="w-4 h-4 mr-2" />
                   )}
-                  Retry Optimization
+                  Retry
                 </Button>
               </div>
             </div>
@@ -418,7 +396,7 @@ export function AssessmentResults() {
         )}
 
         {/* FOMO Banner (only if not paid) */}
-        {!hasPaid && (
+        {!hasPaid && (redRules > 0 || orangeRules > 0) && (
           <motion.div
             initial={{ opacity: 0, y: -10 }}
             animate={{ opacity: 1, y: 0 }}
@@ -427,24 +405,26 @@ export function AssessmentResults() {
             <div className="flex items-start gap-3">
               <AlertTriangle className="w-5 h-5 text-destructive flex-shrink-0 mt-0.5" />
               <div className="flex-1">
-                <p className="font-medium text-sm">{getFOMOMessage(score)}</p>
+                <p className="font-medium text-sm">{getFOMOMessage()}</p>
                 <p className="text-xs text-muted-foreground mt-1">
-                  {failingRules} rule(s) failing, {warningRules} need work.
-                  Get your docs rewritten & optimized.
+                  {redRules > 0 && `${redRules} critical gap${redRules > 1 ? 's' : ''}`}
+                  {redRules > 0 && orangeRules > 0 && ', '}
+                  {orangeRules > 0 && `${orangeRules} need${orangeRules === 1 ? 's' : ''} improvement`}
+                  . Unlock the full report to see evidence and fix recommendations.
                 </p>
               </div>
               <Button
                 size="sm"
                 onClick={() => useAssessmentStore.getState().showPaywallModal()}
               >
-                Get Optimized Docs · $99
+                Unlock Full Report · $99
               </Button>
             </div>
           </motion.div>
         )}
 
         <div className="grid lg:grid-cols-3 gap-8">
-          {/* Left Column - Score & Stats */}
+          {/* Left Column - Score & Summary */}
           <div className="space-y-6">
             <Card>
               <CardContent className="pt-6">
@@ -452,7 +432,7 @@ export function AssessmentResults() {
                   <ScoreCard
                     score={score}
                     grade={grade}
-                    components={components}
+                    components={{}}
                     size="lg"
                   />
                 </div>
@@ -464,254 +444,270 @@ export function AssessmentResults() {
               </CardContent>
             </Card>
 
-            {/* Rule Summary */}
+            {/* Audit Summary */}
             <Card>
               <CardHeader>
-                <CardTitle className="text-sm font-medium">20-Rule Summary</CardTitle>
+                <CardTitle className="text-sm font-medium">Audit Summary</CardTitle>
               </CardHeader>
               <CardContent className="space-y-4">
-                <div className="flex justify-between items-center">
-                  <div className="flex items-center gap-2">
-                    <div className="w-3 h-3 rounded-full bg-green-500" />
-                    <span className="text-sm">Passing</span>
+                {[
+                  { color: 'GREEN', count: greenRules },
+                  { color: 'ORANGE', count: orangeRules },
+                  { color: 'RED', count: redRules },
+                  { color: 'GRAY', count: grayRules },
+                ].filter(item => item.count > 0).map(item => (
+                  <div key={item.color} className="flex justify-between items-center">
+                    <div className="flex items-center gap-2">
+                      <div className={cn("w-3 h-3 rounded-full", colorConfig[item.color].dot)} />
+                      <span className="text-sm">{colorConfig[item.color].label}</span>
+                    </div>
+                    <span className={cn("font-bold", colorConfig[item.color].text)}>{item.count}</span>
                   </div>
-                  <span className="font-bold text-green-600">{passingRules}</span>
-                </div>
-                <div className="flex justify-between items-center">
-                  <div className="flex items-center gap-2">
-                    <div className="w-3 h-3 rounded-full bg-yellow-500" />
-                    <span className="text-sm">Needs Work</span>
-                  </div>
-                  <span className="font-bold text-yellow-600">{warningRules}</span>
-                </div>
-                <div className="flex justify-between items-center">
-                  <div className="flex items-center gap-2">
-                    <div className="w-3 h-3 rounded-full bg-red-500" />
-                    <span className="text-sm">Failing</span>
-                  </div>
-                  <span className="font-bold text-red-600">{failingRules}</span>
-                </div>
+                ))}
                 <div className="pt-3 border-t">
                   <div className="flex justify-between">
                     <span className="text-sm text-muted-foreground">Pages Analyzed</span>
                     <span className="font-medium">{pageCount}</span>
                   </div>
+                  <div className="flex justify-between mt-2">
+                    <span className="text-sm text-muted-foreground">Rules Evaluated</span>
+                    <span className="font-medium">{rules.length}</span>
+                  </div>
                 </div>
               </CardContent>
             </Card>
 
-            {/* Component Scores */}
-            <Card>
-              <CardHeader>
-                <CardTitle className="text-sm font-medium">Component Scores</CardTitle>
-              </CardHeader>
-              <CardContent>
-                <div className="space-y-4">
-                  {Object.entries(components).map(([key, value]) => (
-                    <div key={key} className="space-y-1.5">
-                      <div className="flex items-center justify-between">
-                        <span className="text-sm font-medium">
-                          {componentLabels[key] || key}
-                        </span>
-                        <span className={cn(
-                          "text-sm font-bold",
-                          value >= 70 ? "text-green-600" :
-                          value >= 40 ? "text-yellow-600" : "text-red-600"
-                        )}>
-                          {value}%
-                        </span>
-                      </div>
-                      <Progress value={value} className="h-1.5" />
-                      <p className="text-xs text-muted-foreground">
-                        {componentDescriptions[key]}
-                      </p>
+            {/* Top Issues (free tier) */}
+            {currentAssessment.topIssues && currentAssessment.topIssues.length > 0 && (
+              <Card>
+                <CardHeader>
+                  <CardTitle className="text-sm font-medium">Top Issues</CardTitle>
+                </CardHeader>
+                <CardContent className="space-y-3">
+                  {currentAssessment.topIssues.slice(0, 3).map((issue, idx) => (
+                    <div key={idx} className="flex items-start gap-2">
+                      <div className={cn(
+                        "w-2 h-2 rounded-full mt-1.5 flex-shrink-0",
+                        issue.severity === 'high' ? 'bg-red-500' : 'bg-orange-500'
+                      )} />
+                      <p className="text-sm text-muted-foreground">{issue.title}</p>
                     </div>
                   ))}
-                </div>
-              </CardContent>
-            </Card>
+                </CardContent>
+              </Card>
+            )}
           </div>
 
           {/* Middle + Right Column - Rule-by-Rule Breakdown */}
           <div className="lg:col-span-2 space-y-6">
-            {/* 20-Rule Checklist — THE MAIN THING */}
+            {/* Audit Rules */}
             <Card>
               <CardHeader>
                 <div className="flex items-center justify-between">
-                  <CardTitle>Agent-Readiness Rules (20)</CardTitle>
+                  <CardTitle>Audit Results ({rules.length} Rules)</CardTitle>
                   <Badge variant="outline" className="text-xs">
-                    Based on multi-agent benchmark
+                    AI Agent Readiness Audit
                   </Badge>
                 </div>
                 <p className="text-sm text-muted-foreground">
                   Each rule is evaluated across all {pageCount} pages of your documentation.
-                  {!hasPaid && ' Our optimizer fixes all failing rules automatically.'}
+                  {!hasPaid && ' Unlock the full report for evidence and recommendations.'}
                 </p>
               </CardHeader>
               <CardContent>
                 <div className="space-y-2">
-                  {rules.map((rule) => (
-                    <div
-                      key={rule.rule_id}
-                      className="border rounded-lg overflow-hidden"
-                    >
-                      <button
-                        onClick={() => setExpandedRule(expandedRule === rule.rule_id ? null : rule.rule_id)}
-                        className="w-full flex items-center justify-between p-3 hover:bg-muted/50 transition-colors"
-                      >
-                        <div className="flex items-center gap-3">
-                          <RuleStatusIcon status={rule.status} />
-                          <div className="text-left">
-                            <span className="font-medium text-sm">
-                              {rule.rule_id}. {rule.name}
-                            </span>
-                          </div>
-                        </div>
-                        <div className="flex items-center gap-3">
-                          <span className={cn(
-                            "text-sm font-bold tabular-nums",
-                            rule.score >= 70 ? "text-green-600" :
-                            rule.score >= 40 ? "text-yellow-600" : "text-red-600"
-                          )}>
-                            {rule.score}
-                          </span>
-                          <RuleStatusBadge status={rule.status} />
-                          {expandedRule === rule.rule_id ? (
-                            <ChevronUp className="w-4 h-4 text-muted-foreground" />
-                          ) : (
-                            <ChevronDown className="w-4 h-4 text-muted-foreground" />
-                          )}
-                        </div>
-                      </button>
+                  {rules.map((rule) => {
+                    const color = getColor(rule)
+                    const cfg = colorConfig[color] || colorConfig.GRAY
+                    const verdict = rule.short_verdict || rule.finding || ''
+                    const evidence = rule.evidence_found || []
+                    const whyItMatters = rule.why_it_matters || ''
+                    const recommendation = rule.recommendation || ''
+                    const confidence = rule.confidence || 'medium'
 
-                      <AnimatePresence>
-                        {expandedRule === rule.rule_id && (
-                          <motion.div
-                            initial={{ height: 0 }}
-                            animate={{ height: 'auto' }}
-                            exit={{ height: 0 }}
-                            className="overflow-hidden"
-                          >
-                            <div className="p-4 pt-0 border-t bg-muted/30">
-                              <p className="text-sm text-muted-foreground mb-3">
-                                {rule.finding}
-                              </p>
-                              {rule.pages_checked > 0 && (
-                                <div className="flex items-center gap-4 mb-3">
-                                  <div className="text-xs text-muted-foreground">
-                                    <span className="font-medium">{rule.pages_passing}</span> / {rule.pages_checked} pages passing
-                                  </div>
-                                  <Progress
-                                    value={rule.pages_checked > 0 ? (rule.pages_passing / rule.pages_checked) * 100 : 0}
-                                    className="h-1.5 flex-1"
-                                  />
-                                </div>
-                              )}
-                              {hasPaid ? (
-                                <p className="text-sm text-green-700 bg-green-50 p-2 rounded">
-                                  <CheckCircle2 className="w-3.5 h-3.5 inline mr-1" />
-                                  This rule has been <strong>automatically applied</strong> in your optimized documentation.
-                                  {isOptimizationDone && ' Download the ZIP to see the improvements.'}
-                                </p>
-                              ) : rule.status !== 'pass' ? (
-                                <Button
-                                  size="sm"
-                                  variant="outline"
-                                  onClick={() => useAssessmentStore.getState().showPaywallModal()}
-                                >
-                                  <FileCode className="w-3 h-3 mr-2" />
-                                  Fix This · Get Optimized Docs
-                                </Button>
-                              ) : null}
+                    return (
+                      <div
+                        key={rule.rule_id}
+                        className="border rounded-lg overflow-hidden"
+                      >
+                        <button
+                          onClick={() => setExpandedRule(expandedRule === rule.rule_id ? null : rule.rule_id)}
+                          className="w-full flex items-center justify-between p-3 hover:bg-muted/50 transition-colors"
+                        >
+                          <div className="flex items-center gap-3">
+                            <RuleStatusIcon color={color} />
+                            <div className="text-left">
+                              <span className="font-medium text-sm">
+                                {rule.rule_id}. {rule.name}
+                              </span>
                             </div>
-                          </motion.div>
-                        )}
-                      </AnimatePresence>
-                    </div>
-                  ))}
+                          </div>
+                          <div className="flex items-center gap-3">
+                            <span className={cn(
+                              "text-sm font-bold tabular-nums",
+                              cfg.text
+                            )}>
+                              {rule.score}
+                            </span>
+                            <RuleStatusBadge color={color} />
+                            {expandedRule === rule.rule_id ? (
+                              <ChevronUp className="w-4 h-4 text-muted-foreground" />
+                            ) : (
+                              <ChevronDown className="w-4 h-4 text-muted-foreground" />
+                            )}
+                          </div>
+                        </button>
+
+                        <AnimatePresence>
+                          {expandedRule === rule.rule_id && (
+                            <motion.div
+                              initial={{ height: 0 }}
+                              animate={{ height: 'auto' }}
+                              exit={{ height: 0 }}
+                              className="overflow-hidden"
+                            >
+                              <div className="p-4 pt-0 border-t bg-muted/30 space-y-3">
+                                {/* Verdict (always visible) */}
+                                <p className="text-sm text-muted-foreground">
+                                  {verdict}
+                                </p>
+
+                                {/* Why it matters (always visible) */}
+                                {whyItMatters && (
+                                  <div className="text-sm bg-blue-50 border border-blue-100 rounded-md p-3">
+                                    <p className="font-medium text-blue-900 text-xs mb-1">Why it matters</p>
+                                    <p className="text-blue-800">{whyItMatters}</p>
+                                  </div>
+                                )}
+
+                                {/* Pages progress (always visible) */}
+                                {rule.pages_checked > 0 && (
+                                  <div className="flex items-center gap-4">
+                                    <div className="text-xs text-muted-foreground">
+                                      <span className="font-medium">{rule.pages_passing}</span> / {rule.pages_checked} pages passing
+                                    </div>
+                                    <Progress
+                                      value={rule.pages_checked > 0 ? (rule.pages_passing / rule.pages_checked) * 100 : 0}
+                                      className="h-1.5 flex-1"
+                                    />
+                                  </div>
+                                )}
+
+                                {/* Evidence (paid only) */}
+                                {evidence.length > 0 && (
+                                  hasPaid ? (
+                                    <div className="space-y-2">
+                                      <p className="text-xs font-medium text-muted-foreground flex items-center gap-1">
+                                        <Eye className="w-3 h-3" /> Evidence ({evidence.length} finding{evidence.length !== 1 ? 's' : ''})
+                                      </p>
+                                      {evidence.map((e, idx) => (
+                                        <div key={idx} className="text-sm bg-white border rounded-md p-2.5">
+                                          {e.url && (
+                                            <a
+                                              href={e.url}
+                                              target="_blank"
+                                              rel="noopener noreferrer"
+                                              className="text-xs text-primary hover:underline flex items-center gap-1 mb-1"
+                                            >
+                                              <ExternalLink className="w-3 h-3" />
+                                              {e.url}
+                                            </a>
+                                          )}
+                                          <p className="text-muted-foreground text-xs">{e.snippet}</p>
+                                        </div>
+                                      ))}
+                                    </div>
+                                  ) : (
+                                    <div className="relative">
+                                      <div className="blur-sm select-none pointer-events-none space-y-2 opacity-50">
+                                        <p className="text-xs font-medium text-muted-foreground">Evidence ({evidence.length} findings)</p>
+                                        <div className="text-sm bg-white border rounded-md p-2.5">
+                                          <p className="text-xs text-muted-foreground">https://docs.example.com/page...</p>
+                                          <p className="text-xs">Finding details hidden...</p>
+                                        </div>
+                                      </div>
+                                      <div className="absolute inset-0 flex items-center justify-center">
+                                        <Button
+                                          size="sm"
+                                          variant="outline"
+                                          className="bg-background/90 shadow-sm"
+                                          onClick={() => useAssessmentStore.getState().showPaywallModal()}
+                                        >
+                                          <EyeOff className="w-3 h-3 mr-2" />
+                                          Unlock Evidence
+                                        </Button>
+                                      </div>
+                                    </div>
+                                  )
+                                )}
+
+                                {/* Recommendation (paid only) */}
+                                {recommendation && (
+                                  hasPaid ? (
+                                    <div className="bg-green-50 border border-green-100 rounded-md p-3">
+                                      <p className="text-xs font-medium text-green-900 mb-1">Recommendation</p>
+                                      <p className="text-sm text-green-800">{recommendation}</p>
+                                    </div>
+                                  ) : color !== 'GREEN' ? (
+                                    <div className="relative">
+                                      <div className="blur-sm select-none pointer-events-none opacity-50 bg-green-50 border border-green-100 rounded-md p-3">
+                                        <p className="text-xs font-medium">Recommendation</p>
+                                        <p className="text-sm">Fix recommendation hidden...</p>
+                                      </div>
+                                      <div className="absolute inset-0 flex items-center justify-center">
+                                        <Button
+                                          size="sm"
+                                          variant="outline"
+                                          className="bg-background/90 shadow-sm"
+                                          onClick={() => useAssessmentStore.getState().showPaywallModal()}
+                                        >
+                                          <EyeOff className="w-3 h-3 mr-2" />
+                                          Unlock Recommendations
+                                        </Button>
+                                      </div>
+                                    </div>
+                                  ) : null
+                                )}
+
+                                {/* Confidence badge */}
+                                {hasPaid && (
+                                  <div className="flex items-center gap-2">
+                                    <Badge variant="outline" className="text-xs">
+                                      Confidence: {confidence}
+                                    </Badge>
+                                  </div>
+                                )}
+                              </div>
+                            </motion.div>
+                          )}
+                        </AnimatePresence>
+                      </div>
+                    )
+                  })}
                 </div>
               </CardContent>
             </Card>
 
-            {/* The Deliverable Preview / CTA */}
-            <Card className={cn(!hasPaid && "relative")}>
-              {!hasPaid && (
-                <div className="absolute inset-0 bg-background/80 backdrop-blur-sm z-10 flex flex-col items-center justify-center rounded-lg">
-                  <div className="text-center p-6">
-                    <div className="w-16 h-16 bg-primary/10 rounded-full flex items-center justify-center mx-auto mb-4">
-                      <FileArchive className="w-8 h-8 text-primary" />
-                    </div>
-                    <h3 className="text-xl font-bold mb-2">Your Optimized Docs Are One Click Away</h3>
-                    <p className="text-muted-foreground mb-2 max-w-sm">
-                      We apply all 20 rules to every page. You download the optimized files.
-                      Deploy in minutes.
+            {/* CTA Card */}
+            {!hasPaid && (
+              <Card className="border-primary/20 bg-primary/5">
+                <CardContent className="pt-6">
+                  <div className="text-center">
+                    <h3 className="text-xl font-bold mb-2">Unlock Your Full Audit Report</h3>
+                    <p className="text-muted-foreground mb-4 max-w-md mx-auto">
+                      Get evidence (exact URLs and snippets), actionable fix recommendations, and a priority matrix for every rule.
                     </p>
-                    <p className="text-xs text-muted-foreground mb-6">
-                      Not a report. Not recommendations. The actual optimized files.
-                    </p>
-                    <Button onClick={() => useAssessmentStore.getState().showPaywallModal()}>
+                    <Button
+                      size="lg"
+                      onClick={() => useAssessmentStore.getState().showPaywallModal()}
+                    >
                       <Unlock className="w-4 h-4 mr-2" />
-                      Get Optimized Docs · $99 One-Time
+                      Get Full Report · $99
                     </Button>
                   </div>
-                </div>
-              )}
-
-              <CardHeader>
-                <CardTitle>What You Get</CardTitle>
-              </CardHeader>
-              <CardContent>
-                <div className="grid md:grid-cols-3 gap-4">
-                  <div className="border rounded-lg p-4 text-center">
-                    <FileCode className="w-8 h-8 mx-auto mb-2 text-primary" />
-                    <h4 className="font-medium text-sm">Optimized Markdown Files</h4>
-                    <p className="text-xs text-muted-foreground mt-1">
-                      Every page rewritten with all 20 rules applied
-                    </p>
-                  </div>
-                  <div className="border rounded-lg p-4 text-center">
-                    <Rocket className="w-8 h-8 mx-auto mb-2 text-primary" />
-                    <h4 className="font-medium text-sm">llms.txt Entry Point</h4>
-                    <p className="text-xs text-muted-foreground mt-1">
-                      The agent-equivalent of robots.txt. Helps AI agents find your docs
-                    </p>
-                  </div>
-                  <div className="border rounded-lg p-4 text-center">
-                    <Package className="w-8 h-8 mx-auto mb-2 text-primary" />
-                    <h4 className="font-medium text-sm">Ready-to-Deploy ZIP</h4>
-                    <p className="text-xs text-muted-foreground mt-1">
-                      One download. Unzip. Deploy. Your docs are now agent-ready.
-                    </p>
-                  </div>
-                </div>
-
-                {isOptimizationDone && optimizationMetadata && (
-                  <div className="mt-6 p-4 bg-green-50 rounded-lg border border-green-200">
-                    <div className="flex items-center justify-between mb-3">
-                      <h4 className="font-medium text-green-900">Optimization Summary</h4>
-                      <Button size="sm" onClick={handleDownload} className="bg-green-600 hover:bg-green-700">
-                        <Download className="w-4 h-4 mr-2" />
-                        Download ZIP
-                      </Button>
-                    </div>
-                    <div className="grid grid-cols-3 gap-4 text-sm">
-                      <div>
-                        <span className="text-muted-foreground">Pages Optimized</span>
-                        <p className="font-medium">{optimizationMetadata.pages_optimized}</p>
-                      </div>
-                      <div>
-                        <span className="text-muted-foreground">Improvements</span>
-                        <p className="font-medium">{optimizationMetadata.total_improvements}</p>
-                      </div>
-                      <div>
-                        <span className="text-muted-foreground">Rules Applied</span>
-                        <p className="font-medium">20 / 20</p>
-                      </div>
-                    </div>
-                  </div>
-                )}
-              </CardContent>
-            </Card>
+                </CardContent>
+              </Card>
+            )}
           </div>
         </div>
       </main>
@@ -720,9 +716,9 @@ export function AssessmentResults() {
       <Dialog open={showPaywall} onOpenChange={hidePaywallModal}>
         <DialogContent className="max-w-lg">
           <DialogHeader>
-            <DialogTitle className="text-2xl">Unlock Your Optimized Documentation</DialogTitle>
+            <DialogTitle className="text-2xl">Unlock Your Full Audit Report</DialogTitle>
             <DialogDescription>
-              We rewrite every page applying all 20 rules. You download and deploy. One-shot — no engagement, no recurring fees.
+              Get evidence, specific URLs, and actionable fix recommendations for every rule. Share the report with your team.
             </DialogDescription>
           </DialogHeader>
 
@@ -736,22 +732,22 @@ export function AssessmentResults() {
               )}>
                 {score}
               </div>
-              <div className="text-xs text-muted-foreground">Current</div>
+              <div className="text-xs text-muted-foreground">Score</div>
             </div>
             <ArrowRight className="w-4 h-4 text-muted-foreground" />
-            <div className="text-center">
-              <div className="text-2xl font-bold text-green-600">90+</div>
-              <div className="text-xs text-muted-foreground">After</div>
-            </div>
             <div className="flex-1 text-sm text-muted-foreground ml-2">
-              <p className="font-medium">{failingRules + warningRules} rules will be fixed</p>
-              <p className="text-xs">{getFOMOMessage(score)}</p>
+              <p className="font-medium">
+                {redRules > 0 && <span className="text-red-600">{redRules} critical</span>}
+                {redRules > 0 && orangeRules > 0 && ' + '}
+                {orangeRules > 0 && <span className="text-orange-600">{orangeRules} need improvement</span>}
+              </p>
+              <p className="text-xs">{getFOMOMessage()}</p>
             </div>
           </div>
 
           {/* What's included */}
           <div className="space-y-3">
-            <h4 className="font-medium text-sm">What you'll download:</h4>
+            <h4 className="font-medium text-sm">What's in the full report:</h4>
             <ul className="space-y-2">
               {deliverableFeatures.map(f => (
                 <li key={f} className="flex items-center gap-2 text-sm">
@@ -766,13 +762,12 @@ export function AssessmentResults() {
             <div className="text-center">
               <div className="flex items-baseline justify-center gap-2">
                 <span className="text-3xl font-bold">$99</span>
-                <span className="text-lg text-muted-foreground">(€84)</span>
               </div>
               <p className="text-sm font-medium text-emerald-600 mt-2">
-                One-time payment · No subscription · No monthly fees
+                One-time payment · No subscription
               </p>
               <p className="text-xs text-muted-foreground mt-1">
-                {pageCount} pages optimized. Pay once, download, deploy. That's it.
+                {pageCount} pages audited. Evidence + recommendations for every rule.
               </p>
             </div>
 
@@ -795,14 +790,10 @@ export function AssessmentResults() {
               ) : (
                 <>
                   <CreditCard className="w-4 h-4 mr-2" />
-                  Pay $99 — One-Time, No Subscription
+                  Unlock Full Report · $99
                 </>
               )}
             </Button>
-
-            <p className="text-xs text-center text-muted-foreground">
-              Ready in ~5 minutes. Download as ZIP. Deploy anywhere.
-            </p>
           </div>
 
           {/* Promo Code */}
