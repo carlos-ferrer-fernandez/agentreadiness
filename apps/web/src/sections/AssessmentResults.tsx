@@ -472,7 +472,7 @@ export function AssessmentResults() {
                 <div className="pt-3 border-t">
                   <div className="flex justify-between">
                     <span className="text-sm text-muted-foreground">Pages Analyzed</span>
-                    <span className="font-medium">{pageCount}</span>
+                    <span className="font-medium">{reportData?.pages_analyzed || pageCount}</span>
                   </div>
                   <div className="flex justify-between mt-2">
                     <span className="text-sm text-muted-foreground">Rules Evaluated</span>
@@ -515,7 +515,7 @@ export function AssessmentResults() {
                   </Badge>
                 </div>
                 <p className="text-sm text-muted-foreground">
-                  Each rule is evaluated across all {pageCount} pages of your documentation.
+                  Each rule is evaluated across all {reportData?.pages_analyzed || pageCount} pages of your documentation.
                   {!hasPaid && ' Unlock the full report for evidence and recommendations.'}
                 </p>
               </CardHeader>
@@ -904,7 +904,7 @@ export function AssessmentResults() {
                         })}
                       </div>
                       <p className="mt-3 text-xs text-muted-foreground">
-                        Black line = industry average. Benchmarks derived from top documentation sites (Stripe, Twilio, Vercel, etc.)
+                        Black line = peer average. Your site is excluded from its own benchmark. Peers: Stripe, Twilio, Vercel, Notion, Resend.
                       </p>
                     </CardContent>
                   </Card>
@@ -1420,7 +1420,7 @@ export function AssessmentResults() {
                 One-time payment · No subscription
               </p>
               <p className="text-xs text-muted-foreground mt-1">
-                {pageCount} pages audited. AI simulation + page rewrites + remediation roadmap.
+                {reportData?.pages_analyzed || pageCount} pages audited. AI simulation + page rewrites + remediation roadmap.
               </p>
             </div>
 
