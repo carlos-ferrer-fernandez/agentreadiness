@@ -266,6 +266,12 @@ export function AssessmentResults() {
   const redRules = rules.filter(r => getColor(r) === 'RED').length
   const grayRules = rules.filter(r => getColor(r) === 'GRAY').length
 
+  // JS-rendered site detection: if fewer than 3 pages were crawled,
+  // the site likely uses client-side rendering and our httpx crawler
+  // can't extract meaningful content. Block payment and show warning.
+  const effectivePageCount = reportData?.pages_analyzed || pageCount
+  const isLowCoverage = effectivePageCount < 3
+
   const getFOMOMessage = (): string => {
     if (redRules === 0 && orangeRules === 0) return 'Your docs are agent-ready. Unlock the full report to see evidence and recommendations.'
     if (redRules >= 3) return 'Critical: AI agents cannot meaningfully use your documentation. Multiple rules are failing.'
@@ -400,8 +406,33 @@ export function AssessmentResults() {
           </motion.div>
         )}
 
-        {/* FOMO Banner (only if not paid) */}
-        {!hasPaid && (redRules > 0 || orangeRules > 0) && (
+        {/* JS-Rendered Site Warning */}
+        {isLowCoverage && !hasPaid && (
+          <motion.div
+            initial={{ opacity: 0, y: -10 }}
+            animate={{ opacity: 1, y: 0 }}
+            className="mb-8 p-4 rounded-lg border border-amber-300 bg-amber-50"
+          >
+            <div className="flex items-start gap-3">
+              <AlertTriangle className="w-5 h-5 text-amber-600 flex-shrink-0 mt-0.5" />
+              <div className="flex-1">
+                <p className="font-medium text-sm text-amber-900">Limited audit: this site uses JavaScript rendering</p>
+                <p className="text-xs text-amber-700 mt-1">
+                  Our crawler could only extract content from {effectivePageCount} page{effectivePageCount !== 1 ? 's' : ''}.
+                  Most pages on this site are rendered with JavaScript, which our crawler cannot process.
+                  The scores above are based on limited data and may not reflect your full documentation quality.
+                </p>
+                <p className="text-xs text-amber-700 mt-2">
+                  Try submitting a more specific URL (e.g. a single docs page instead of the docs homepage),
+                  or contact us at <span className="font-medium">hello@groundocs.com</span> for a full audit of JS-rendered sites.
+                </p>
+              </div>
+            </div>
+          </motion.div>
+        )}
+
+        {/* FOMO Banner (only if not paid and not low-coverage) */}
+        {!hasPaid && !isLowCoverage && (redRules > 0 || orangeRules > 0) && (
           <motion.div
             initial={{ opacity: 0, y: -10 }}
             animate={{ opacity: 1, y: 0 }}
@@ -637,9 +668,10 @@ export function AssessmentResults() {
                                           variant="outline"
                                           className="bg-background/90 shadow-sm"
                                           onClick={() => useAssessmentStore.getState().showPaywallModal()}
+                                          disabled={isLowCoverage}
                                         >
                                           <EyeOff className="w-3 h-3 mr-2" />
-                                          Unlock Evidence
+                                          {isLowCoverage ? 'Limited Coverage' : 'Unlock Evidence'}
                                         </Button>
                                       </div>
                                     </div>
@@ -665,9 +697,10 @@ export function AssessmentResults() {
                                           variant="outline"
                                           className="bg-background/90 shadow-sm"
                                           onClick={() => useAssessmentStore.getState().showPaywallModal()}
+                                          disabled={isLowCoverage}
                                         >
                                           <EyeOff className="w-3 h-3 mr-2" />
-                                          Unlock Recommendations
+                                          {isLowCoverage ? 'Limited Coverage' : 'Unlock Recommendations'}
                                         </Button>
                                       </div>
                                     </div>
@@ -1342,7 +1375,7 @@ export function AssessmentResults() {
             )}
 
             {/* CTA Card */}
-            {!hasPaid && (
+            {!hasPaid && !isLowCoverage && (
               <Card className="border-primary/20 bg-primary/5">
                 <CardContent className="pt-6">
                   <div className="text-center">
@@ -1429,24 +1462,34 @@ export function AssessmentResults() {
               Secure payment via Stripe
             </div>
 
-            <Button
-              className="w-full"
-              size="lg"
-              onClick={handlePayment}
-              disabled={isProcessingPayment}
-            >
-              {isProcessingPayment ? (
-                <>
-                  <Clock className="w-4 h-4 mr-2 animate-spin" />
-                  Redirecting to checkout...
-                </>
-              ) : (
-                <>
-                  <CreditCard className="w-4 h-4 mr-2" />
-                  Unlock Full Report · $299
-                </>
-              )}
-            </Button>
+            {isLowCoverage ? (
+              <div className="text-center p-3 bg-amber-50 border border-amber-200 rounded-lg">
+                <AlertTriangle className="w-5 h-5 text-amber-600 mx-auto mb-2" />
+                <p className="text-sm text-amber-800 font-medium">Report unavailable for this site</p>
+                <p className="text-xs text-amber-700 mt-1">
+                  Our crawler could only extract {effectivePageCount} page{effectivePageCount !== 1 ? 's' : ''} of content. Try a more specific docs URL or contact us for help.
+                </p>
+              </div>
+            ) : (
+              <Button
+                className="w-full"
+                size="lg"
+                onClick={handlePayment}
+                disabled={isProcessingPayment}
+              >
+                {isProcessingPayment ? (
+                  <>
+                    <Clock className="w-4 h-4 mr-2 animate-spin" />
+                    Redirecting to checkout...
+                  </>
+                ) : (
+                  <>
+                    <CreditCard className="w-4 h-4 mr-2" />
+                    Unlock Full Report · $299
+                  </>
+                )}
+              </Button>
+            )}
           </div>
 
           {/* Promo Code */}

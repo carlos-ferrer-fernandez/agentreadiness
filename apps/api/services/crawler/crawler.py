@@ -40,9 +40,37 @@ class Page:
     has_tables: bool = False
 
 
+@dataclass
+class CrawlStats:
+    """Statistics from a crawl run, used to detect JS-rendered sites."""
+    pages_found: int = 0       # URLs discovered
+    pages_crawled: int = 0     # Pages with real content
+    pages_skipped_thin: int = 0  # Pages skipped for < MIN_CONTENT_LENGTH
+    pages_skipped_error: int = 0  # Pages that errored or returned non-HTML
+    is_js_rendered: bool = False  # True when most pages are thin shells
+
+    @property
+    def warning(self) -> Optional[str]:
+        """Return a user-facing warning if crawl quality is poor."""
+        if self.pages_crawled == 0:
+            return (
+                "This site appears to use JavaScript rendering. Our crawler "
+                "could not extract any content. Try submitting a more specific "
+                "URL (e.g. a single docs page) or contact us for a full audit."
+            )
+        if self.is_js_rendered:
+            return (
+                f"This site appears to use JavaScript rendering. Our crawler "
+                f"could only extract content from {self.pages_crawled} of "
+                f"{self.pages_found} discovered pages. Results may be incomplete "
+                f"and the full report is not available for JS-rendered sites."
+            )
+        return None
+
+
 class DocumentationCrawler:
     """Crawls documentation sites and extracts structured content."""
-    
+
     def __init__(
         self,
         start_url: str,
@@ -56,8 +84,9 @@ class DocumentationCrawler:
         self.delay = delay
         self.visited: set = set()
         self.pages: List[Page] = []
+        self.stats = CrawlStats()
         self.client: Optional[httpx.AsyncClient] = None
-        
+
         # Parse base URL
         parsed = urlparse(start_url)
         self.base_url = f"{parsed.scheme}://{parsed.netloc}"
@@ -89,12 +118,12 @@ class DocumentationCrawler:
 
         # Discover URLs to crawl
         urls = await self._discover_urls()
+        self.stats.pages_found = len(urls)
         logger.info(f"Discovered {len(urls)} URLs to crawl")
 
         # Crawl URLs until we have max_pages with real content.
         # We may need to try more URLs than max_pages because some will
         # be JS-rendered shells with no extractable content.
-        skipped = 0
         for url in urls:
             if len(self.pages) >= self.max_pages:
                 break
@@ -108,18 +137,32 @@ class DocumentationCrawler:
                     self.pages.append(page)
                     self.visited.add(url)
                 else:
-                    skipped += 1
+                    self.stats.pages_skipped_thin += 1
                     logger.info(
                         f"Skipped {url}: only {content_len} chars "
                         f"(min {self.MIN_CONTENT_LENGTH}), likely JS-rendered shell"
                     )
                     self.visited.add(url)
+            else:
+                self.stats.pages_skipped_error += 1
+                self.visited.add(url)
 
             # Politeness delay
             await asyncio.sleep(self.delay)
 
-        if skipped:
-            logger.info(f"Skipped {skipped} thin pages (JS-rendered or nav-only)")
+        self.stats.pages_crawled = len(self.pages)
+
+        # Detect JS-rendered sites: if we skipped more than half of attempted
+        # pages due to thin content and ended up with fewer than 3 real pages
+        total_attempted = self.stats.pages_crawled + self.stats.pages_skipped_thin
+        if total_attempted > 0 and self.stats.pages_skipped_thin > total_attempted * 0.5:
+            if self.stats.pages_crawled < 3:
+                self.stats.is_js_rendered = True
+
+        if self.stats.pages_skipped_thin:
+            logger.info(f"Skipped {self.stats.pages_skipped_thin} thin pages (JS-rendered or nav-only)")
+        if self.stats.warning:
+            logger.warning(f"Crawl warning: {self.stats.warning}")
         logger.info(f"Crawled {len(self.pages)} pages with content")
         return self.pages
     

@@ -56,6 +56,7 @@ class AssessmentResponse(BaseModel):
     optimization_stage: Optional[str] = None
     optimization_metadata: Optional[dict] = None
     report_data: Optional[dict] = None  # Full audit report (paid only)
+    crawl_warning: Optional[str] = None  # JS-rendered site warning
     created_at: str
 
     model_config = {"from_attributes": True}
@@ -107,6 +108,9 @@ async def run_assessment(
                 detail="Could not crawl the provided URL. Please check the URL and try again.",
             )
 
+        # Capture crawl warning (JS-rendered site detection)
+        crawl_warning = crawler.stats.warning
+
         # Step 2: Analyze against 10 agent-readiness audit rules
         analyzer = AgentReadinessAnalyzer()
         analysis = analyzer.analyze(pages)
@@ -146,7 +150,9 @@ async def run_assessment(
             f"{request.role or 'N/A'} | {site_name} | score={analysis.overall_score}"
         )
 
-        return _build_response(assessment)
+        response = _build_response(assessment)
+        response.crawl_warning = crawl_warning
+        return response
 
     except HTTPException:
         raise
