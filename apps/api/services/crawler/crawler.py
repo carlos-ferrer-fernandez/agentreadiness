@@ -79,28 +79,48 @@ class DocumentationCrawler:
         if self.client:
             await self.client.aclose()
     
+    # Pages with less content than this (chars) are likely JS-rendered shells,
+    # nav-only hub pages, or error pages. Skip them.
+    MIN_CONTENT_LENGTH = 200
+
     async def crawl(self) -> List[Page]:
         """Crawl the documentation site."""
         logger.info(f"Starting crawl of {self.start_url}")
-        
+
         # Discover URLs to crawl
         urls = await self._discover_urls()
         logger.info(f"Discovered {len(urls)} URLs to crawl")
-        
-        # Crawl each URL
-        for url in urls[:self.max_pages]:
+
+        # Crawl URLs until we have max_pages with real content.
+        # We may need to try more URLs than max_pages because some will
+        # be JS-rendered shells with no extractable content.
+        skipped = 0
+        for url in urls:
+            if len(self.pages) >= self.max_pages:
+                break
             if url in self.visited:
                 continue
-            
+
             page = await self._fetch_and_parse(url)
             if page:
-                self.pages.append(page)
-                self.visited.add(url)
-            
+                content_len = len(page.content.strip())
+                if content_len >= self.MIN_CONTENT_LENGTH:
+                    self.pages.append(page)
+                    self.visited.add(url)
+                else:
+                    skipped += 1
+                    logger.info(
+                        f"Skipped {url}: only {content_len} chars "
+                        f"(min {self.MIN_CONTENT_LENGTH}), likely JS-rendered shell"
+                    )
+                    self.visited.add(url)
+
             # Politeness delay
             await asyncio.sleep(self.delay)
-        
-        logger.info(f"Crawled {len(self.pages)} pages")
+
+        if skipped:
+            logger.info(f"Skipped {skipped} thin pages (JS-rendered or nav-only)")
+        logger.info(f"Crawled {len(self.pages)} pages with content")
         return self.pages
     
     async def _discover_urls(self) -> List[str]:
@@ -132,11 +152,11 @@ class DocumentationCrawler:
         if self.start_url not in urls:
             urls.insert(0, self.start_url)
 
-        # De-duplicate preserving order, then rank by documentation relevance
+        # De-duplicate, filter non-content URLs, then rank by documentation relevance
         seen = set()
         unique = []
         for u in urls:
-            if u not in seen:
+            if u not in seen and self._is_valid_path(u):
                 seen.add(u)
                 unique.append(u)
 
@@ -311,6 +331,14 @@ class DocumentationCrawler:
             
             content_type = response.headers.get('content-type', '')
 
+            # Skip non-HTML content types (XML, JSON, etc.) — these are data
+            # files that slipped through URL filtering. Don't try to parse them.
+            skip_types = ('application/xml', 'text/xml', 'application/json',
+                          'application/rss+xml', 'application/atom+xml')
+            if any(st in content_type for st in skip_types):
+                logger.info(f"Skipped {url}: non-HTML content type {content_type}")
+                return None
+
             if 'text/html' in content_type or 'xhtml' in content_type or not content_type:
                 # Default to HTML parsing (most doc sites serve HTML)
                 return self._parse_html(response.text, url)
@@ -443,19 +471,30 @@ class DocumentationCrawler:
             return False
     
     def _is_valid_path(self, url: str) -> bool:
-        """Check if URL path should be crawled."""
+        """Check if URL path should be crawled as a content page."""
         parsed = urlparse(url)
         path = parsed.path.lower()
-        
+
+        # Skip non-HTML file extensions — these are data files, not docs.
+        # Sitemaps (.xml) are used for URL discovery but should never be
+        # treated as documentation pages.
+        non_content_extensions = (
+            '.xml', '.json', '.yaml', '.yml', '.csv', '.tsv',
+            '.pdf', '.jpg', '.jpeg', '.png', '.gif', '.svg', '.ico',
+            '.css', '.js', '.woff', '.woff2', '.ttf', '.eot',
+            '.zip', '.tar', '.gz', '.mp4', '.webm', '.mp3',
+        )
+        if any(path.endswith(ext) for ext in non_content_extensions):
+            return False
+
         # Skip common non-content paths
         skip_patterns = [
             '/assets/', '/images/', '/css/', '/js/',
-            '/api/', '/admin/', '/login/', '/logout/',
-            '.pdf', '.jpg', '.png', '.gif', '.css', '.js',
+            '/admin/', '/login/', '/logout/',
         ]
-        
+
         for pattern in skip_patterns:
             if pattern in path:
                 return False
-        
+
         return True
