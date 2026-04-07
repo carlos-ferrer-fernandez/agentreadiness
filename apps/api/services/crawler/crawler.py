@@ -104,30 +104,118 @@ class DocumentationCrawler:
         return self.pages
     
     async def _discover_urls(self) -> List[str]:
-        """Discover URLs to crawl via sitemap or link extraction."""
+        """Discover URLs to crawl via sitemap or link extraction.
+
+        URLs are scored by documentation relevance so the most valuable
+        pages (API docs, guides, quickstarts) are crawled first, even when
+        the sitemap lists hundreds of pages and we can only fetch max_pages.
+        """
         urls = []
-        
+
         # Try sitemap.xml
         sitemap_urls = await self._parse_sitemap()
         if sitemap_urls:
             urls.extend(sitemap_urls)
-        
+
         # Try sitemap_index.xml
         if not urls:
             sitemap_index_urls = await self._parse_sitemap_index()
             if sitemap_index_urls:
                 urls.extend(sitemap_index_urls)
-        
+
         # Fallback: extract links from start page
         if not urls:
             links = await self._extract_links_from_page(self.start_url)
             urls.extend(links)
-        
+
         # Always include start URL
         if self.start_url not in urls:
             urls.insert(0, self.start_url)
-        
-        return urls
+
+        # De-duplicate preserving order, then rank by documentation relevance
+        seen = set()
+        unique = []
+        for u in urls:
+            if u not in seen:
+                seen.add(u)
+                unique.append(u)
+
+        # Sort by relevance score (higher = more likely core docs)
+        unique.sort(key=lambda u: self._url_relevance_score(u), reverse=True)
+
+        logger.info(
+            f"Prioritized {len(unique)} URLs, "
+            f"top 5: {[u.split('/', 3)[-1] for u in unique[:5]]}"
+        )
+        return unique
+
+    @staticmethod
+    def _url_relevance_score(url: str) -> float:
+        """Score a URL by how likely it is to be core documentation.
+
+        Higher score = crawl first. This ensures that when a sitemap has
+        1000+ URLs and we can only crawl 20, we get the API guides and
+        quickstarts instead of account setup or legal pages.
+        """
+        path = urlparse(url).path.lower()
+        score = 50.0  # baseline
+
+        # --- BOOST: paths that signal core documentation ---
+        high_value = [
+            '/docs/', '/documentation/', '/guide/', '/guides/',
+            '/api/', '/reference/', '/sdk/', '/tutorial/', '/tutorials/',
+            '/quickstart', '/getting-started', '/quick-start',
+            '/webhook', '/integration', '/checkout', '/payments/',
+            '/libraries/', '/examples/', '/recipes/', '/how-to/',
+            '/concepts/', '/fundamentals/', '/overview/',
+        ]
+        for pattern in high_value:
+            if pattern in path:
+                score += 30
+                break
+
+        # Moderate boost: help/support/FAQ content (still useful docs)
+        moderate_value = [
+            '/help/', '/support/', '/faq/', '/articles/',
+            '/knowledge-base/', '/kb/', '/learn/',
+        ]
+        for pattern in moderate_value:
+            if pattern in path:
+                score += 15
+                break
+
+        # --- PENALIZE: paths unlikely to be core docs ---
+        low_value = [
+            '/account/', '/settings/', '/billing/', '/pricing/',
+            '/legal/', '/terms/', '/privacy/', '/cookie/',
+            '/changelog/', '/release-notes/', '/blog/', '/news/',
+            '/careers/', '/about/', '/contact/', '/press/',
+            '/status/', '/security/', '/compliance/',
+            '/verification/', '/identity/', '/signup/', '/login/',
+            '/migration/', '/data-migration/',
+        ]
+        for pattern in low_value:
+            if pattern in path:
+                score -= 25
+                break
+
+        # Prefer shorter paths (usually more central pages)
+        # /docs/payments is more important than /docs/payments/accept-a-payment/redirect/tutorial/ios
+        depth = path.strip('/').count('/')
+        if depth <= 2:
+            score += 10
+        elif depth >= 5:
+            score -= 10
+
+        # Boost if the path starts with /docs (common pattern for main docs)
+        if path.startswith('/docs'):
+            score += 15
+
+        # Penalize query strings (often search/filter pages)
+        if '?' in url:
+            score -= 10
+
+        return score
     
     async def _parse_sitemap(self) -> List[str]:
         """Parse sitemap.xml for URLs."""

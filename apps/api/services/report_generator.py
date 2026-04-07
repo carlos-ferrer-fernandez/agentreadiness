@@ -670,17 +670,33 @@ async def _run_agent_simulation(pages: list, site_name: str) -> List[AgentSimRes
             doc_text += f"\n--- {title} ({url}) ---\n{content}\n"
             page_urls.append(url)
 
-        # Step 1: Generate 5 realistic questions a developer/user would ask
+        # Build a summary of what topics/pages we actually have
+        page_topics = []
+        for page in pages[:15]:
+            title = getattr(page, 'title', '') or ''
+            url = getattr(page, 'url', '') or ''
+            # Extract a brief description from content
+            content_preview = (page.content or '')[:200].replace('\n', ' ').strip()
+            if title:
+                page_topics.append(f"- {title} ({url}): {content_preview}")
+        topics_text = "\n".join(page_topics)
+
+        # Step 1: Generate 5 realistic questions GROUNDED in the actual pages we crawled
         q_prompt = f"""You are simulating what real users ask AI assistants about {site_name}.
 
-Generate exactly 5 questions that a developer or user would ask an AI agent about this product/service. The questions should cover:
-1. A "getting started" question
-2. A specific feature/capability question
-3. A troubleshooting question
-4. An integration or setup question
-5. A comparison or "how does X work" question
+Here are the documentation pages that the AI agent will have access to:
 
-Make the questions realistic and specific to {site_name}. These are questions where someone expects the AI to give a concrete, correct answer.
+{topics_text}
+
+Generate exactly 5 questions that a user would realistically ask, where the answer SHOULD be findable in the pages listed above. The questions should:
+1. Be specific to the actual topics covered in these pages
+2. Test whether the docs explain things clearly enough for an AI to give a correct answer
+3. Cover different pages/topics (don't ask 5 questions about the same page)
+4. Include a mix of: "how do I..." questions, "what is..." questions, and "what happens when..." questions
+5. Be questions a real user would ask (not overly generic like "what is {site_name}")
+
+IMPORTANT: Do NOT ask questions about topics that aren't covered in the pages above.
+If the docs are about account setup, ask about account setup. If they're about API integration, ask about API integration. Match your questions to the actual content.
 
 Return ONLY a JSON array of strings:
 ["question 1", "question 2", "question 3", "question 4", "question 5"]"""
@@ -737,7 +753,13 @@ Rate the answer accuracy and identify problems. Return JSON:
   "fix_suggestion": "What should change in the docs so the agent gives a better answer"
 }}
 
-Be strict. "partial" means the answer is vague or missing key details. "incorrect" means factually wrong. "hallucination" means the agent invented information not in the docs.
+Scoring rules:
+- "correct": The answer is accurate and well-supported by the documentation.
+- "partial": The answer is on the right track but vague, missing key details, or incomplete. The docs HAVE the information but the agent couldn't extract it well.
+- "incorrect": The answer is factually wrong based on what the docs say, or the agent failed to find information that IS clearly present in the docs.
+- "hallucination": The agent invented specific details (numbers, steps, features) not supported by the docs.
+
+IMPORTANT: If the documentation genuinely doesn't cover the topic and the agent correctly says so, that is NOT incorrect. The agent is being honest. In that case, mark as "partial" and suggest what the docs should add. Only mark "incorrect" when the docs DO contain relevant info but the agent missed it or got it wrong.
 
 Return ONLY the JSON object."""}],
                     temperature=0.2,
