@@ -4,10 +4,10 @@ import { BLOG_POSTS } from '@/data/blogPosts'
 
 const CATEGORY_COLORS: Record<string, string> = {
   Strategy: 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20',
-  Discoverability: 'bg-blue-500/10 text-blue-400 border border-blue-500/20',
-  Answerability: 'bg-violet-500/10 text-violet-400 border border-violet-500/20',
-  Operability: 'bg-amber-500/10 text-amber-400 border border-amber-500/20',
-  Trustability: 'bg-rose-500/10 text-rose-400 border border-rose-500/20',
+  Structure: 'bg-blue-500/10 text-blue-400 border border-blue-500/20',
+  'Code Quality': 'bg-violet-500/10 text-violet-400 border border-violet-500/20',
+  'Trust & Clarity': 'bg-amber-500/10 text-amber-400 border border-amber-500/20',
+  'Agent Compatibility': 'bg-rose-500/10 text-rose-400 border border-rose-500/20',
 }
 
 export function Blog() {
@@ -58,8 +58,8 @@ export function Blog() {
             <span className="text-emerald-400">That AI Agents Can Actually Use</span>
           </h1>
           <p className="text-lg text-muted-foreground max-w-2xl">
-            Deep guides on the 20 rules of agent-first documentation — the framework used by
-            leading developer tools to become the default recommendation of AI assistants.
+            Deep guides on the 10 rules of agent-first documentation — the framework used by
+            leading software companies to become the default recommendation of AI assistants.
           </p>
         </div>
       </div>
