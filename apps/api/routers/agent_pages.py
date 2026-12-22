@@ -304,7 +304,7 @@ async def apply_promo(
     background_tasks: BackgroundTasks,
     db: AsyncSession = Depends(get_db),
 ):
-    """Apply a promo code. FREE100 bypasses payment entirely."""
+    """Apply a promo code. Codes in PROMO_FREE_CODES bypass payment entirely."""
     result = await db.execute(
         select(AgentPage).where(AgentPage.company_slug == slug)
     )
@@ -312,12 +312,10 @@ async def apply_promo(
     if not agent_page:
         raise HTTPException(status_code=404, detail="Agent page not found")
 
-    code = request.code.upper().strip()
-
-    if code != "FREE100":
+    if not get_settings().is_free_code(request.code):
         raise HTTPException(status_code=400, detail="Invalid promo code")
 
-    # FREE100: bypass payment, mark paid, trigger full generation
+    # Bypass payment, mark paid, trigger full generation
     agent_page.payment_status = "paid"
     await db.commit()
 

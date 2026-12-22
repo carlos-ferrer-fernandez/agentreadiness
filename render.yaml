@@ -45,3 +45,7 @@ services:
         sync: false
       - key: REDIS_URL
         sync: false
+      - key: PROMO_FREE_CODES
+        sync: false
+      - key: PROMO_DISCOUNT_CODES
+        sync: false

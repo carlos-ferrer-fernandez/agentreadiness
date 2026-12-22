@@ -322,7 +322,7 @@ async def apply_promo(
     background_tasks: BackgroundTasks,
     db: AsyncSession = Depends(get_db),
 ):
-    """Apply a promo code. FREE100 bypasses payment entirely."""
+    """Apply a promo code. Codes in PROMO_FREE_CODES bypass payment entirely."""
     result = await db.execute(
         select(DocPackage).where(DocPackage.slug == slug)
     )
@@ -330,8 +330,7 @@ async def apply_promo(
     if not package:
         raise HTTPException(status_code=404, detail="Package not found")
 
-    code = request.code.upper().strip()
-    if code != "FREE100":
+    if not get_settings().is_free_code(request.code):
         raise HTTPException(status_code=400, detail="Invalid promo code")
 
     package.payment_status = "paid"

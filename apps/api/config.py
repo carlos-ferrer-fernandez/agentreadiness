@@ -46,6 +46,21 @@ class Settings(BaseSettings):
     stripe_publishable_key: str = ""
     stripe_webhook_secret: str = ""
 
+    # Promo codes, comma-separated. Empty = no codes accepted.
+    # Set these in the hosting dashboard only: this repo is public.
+    promo_free_codes: str = ""      # 100% off, skips Stripe
+    promo_discount_codes: str = ""  # reduces the price to EUR 1
+
+    @staticmethod
+    def _parse_codes(raw: str) -> set[str]:
+        return {c.strip().upper() for c in raw.split(",") if c.strip()}
+
+    def is_free_code(self, code: str) -> bool:
+        return code.strip().upper() in self._parse_codes(self.promo_free_codes)
+
+    def is_discount_code(self, code: str) -> bool:
+        return code.strip().upper() in self._parse_codes(self.promo_discount_codes)
+
     # Dynamic pricing (EUR)
     # Price = max(min_price, ceil(estimated_api_cost * margin_multiplier))
     # estimated_api_cost = base_cost + per_page_cost * page_count
