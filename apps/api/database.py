@@ -16,11 +16,21 @@ class Base(DeclarativeBase):
     pass
 
 
+def to_async_url(url: str) -> str:
+    """Convert the Postgres URL that hosting providers show into one asyncpg accepts."""
+    for prefix in ("postgres://", "postgresql://"):
+        if url.startswith(prefix):
+            url = "postgresql+asyncpg://" + url[len(prefix):]
+    if url.startswith("postgresql+asyncpg://"):
+        url = url.replace("sslmode=", "ssl=")  # asyncpg's name for the same option
+    return url
+
+
 settings = get_settings()
 
 # Determine database URL: use SQLite fallback if DATABASE_URL points to
 # unavailable PostgreSQL or is the unchanged default localhost value.
-_db_url = settings.database_url
+_db_url = to_async_url(settings.database_url.strip())
 _use_sqlite = False
 
 if "localhost" in _db_url and "RENDER" in __import__("os").environ:
