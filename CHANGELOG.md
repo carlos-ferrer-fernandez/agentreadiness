@@ -13,6 +13,18 @@ All notable changes to AgentReadiness are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+- The crawler counted links to sections of one page (`/guide/#install`) as separate pages, so some audits scored a single page many times. Each page now counts once.
+- Reloading the payment confirmation page started the paid report again. Each payment now starts one report.
+- A server restart left paid reports stuck in progress. They are now marked as failed, so the customer can retry.
+- `/api/health` always said the database was up. It now checks, returns 503 when the database is down, and shows whether storage is persistent.
+
+### Changed
+- Promo codes are read from `PROMO_FREE_CODES` and `PROMO_DISCOUNT_CODES`. No code works until one is set.
+- CI runs the whole API test suite.
+
 ## [0.3.0] - 2026-03-18
 
 ### Added

@@ -1,14 +1,19 @@
 # GrounDocs — Claude Code Instructions
 
 ## Project Overview
-GrounDocs is a B2B SaaS that generates dedicated /agents pages for software products. Customers submit their product name + documentation URL + email, and GrounDocs crawls the docs, uses OpenAI to generate structured content, and renders a hosted agent-ready page at `/agent-pages/<company-slug>`. Two tiers: free draft preview and paid ($99) full page.
+GrounDocs audits a product's documentation against 10 rules that determine whether AI agents (Claude, OpenAI, Cursor, agent builders) can actually use it. A visitor submits a docs URL and an email, GrounDocs crawls the docs, and returns a score with a RED/ORANGE/GREEN/GRAY result per rule.
+
+- **Free audit:** crawls up to 10 pages, rule-based (no LLM call), shows scores and top issues.
+- **Full report ($299, charged as EUR 253, one-time via Stripe):** crawls up to 20 pages and uses OpenAI for per-page findings, before/after fixes, an AI agent simulation, 3 rewritten pages, score projection, benchmarks and a remediation roadmap.
 
 Built with React/Vite/TypeScript (frontend) and Python/FastAPI (backend).
 
+Earlier products (hosted agent pages at $99, documentation packages, the docs optimizer, the logged-in dashboard) still have code and routes, but the homepage does not sell them. Do not extend them unless asked.
+
 ## Repository Structure
 ```
-apps/web/    — React/Vite/TypeScript frontend (landing page + agent page viewer)
-apps/api/    — Python/FastAPI backend (generation pipeline, Stripe, API)
+apps/web/    — React/Vite/TypeScript frontend (landing page + audit results)
+apps/api/    — Python/FastAPI backend (crawler, rule engine, report generator, Stripe)
 render.yaml  — Render.com deployment config
 ```
 
@@ -20,6 +25,7 @@ cd apps/web && npm run build    # production build
 
 # Backend
 cd apps/api && python main.py   # dev server (port 8000)
+cd apps/api && pytest tests     # tests (in-memory SQLite, no services needed)
 ```
 
 ## Design System
@@ -37,28 +43,37 @@ Always read `apps/web/DESIGN.md` before making any visual or UI decisions.
 In QA mode, flag any code that doesn't match DESIGN.md.
 
 ## Key Files
-- `apps/web/src/sections/LandingPage.tsx` — main marketing page + submission form
-- `apps/web/src/sections/AgentPageView.tsx` — agent page viewer (iframe + payment flow)
-- `apps/web/src/lib/api.ts` — API client (Axios, 120s timeout)
-- `apps/api/routers/agent_pages.py` — agent page API endpoints
-- `apps/api/services/agent_page_generator.py` — core pipeline: crawl → OpenAI → HTML
-- `apps/api/services/seed_examples.py` — pre-built example pages (Stripe, Vercel, Notion, Slack)
-- `apps/api/models.py` — AgentPage model (+ legacy Assessment model)
-- `apps/web/index.html` — OG/Twitter meta tags
+- `apps/web/src/sections/LandingPage.tsx`: marketing page, audit form, pricing
+- `apps/web/src/sections/AssessmentResults.tsx`: scorecard, paywall, paid report
+- `apps/web/src/lib/api.ts`: API client (Axios, 120s timeout)
+- `apps/web/src/data/blogPosts.ts`: blog content
+- `apps/web/index.html`: OG/Twitter meta tags
+- `apps/api/routers/assessments.py`: runs the free audit, promo codes, report status and retry
+- `apps/api/routers/payments.py`: Stripe checkout, webhook, and the paid report pipeline
+- `apps/api/services/crawler/crawler.py`: page discovery, content extraction, JS-rendered site detection
+- `apps/api/services/evaluator/rule_analyzer.py`: the 10 audit rules
+- `apps/api/services/report_generator.py`: LLM-written paid report
+- `apps/api/pricing.py`: the flat price
+- `apps/api/models.py`: `Assessment` holds the audit, payment state and report
 
 ## Architecture
-- Generation pipeline: crawl docs (httpx+BS4) → OpenAI structured JSON → render HTML template
-- Draft: 5-page crawl, partial sections, free
-- Full: 20-page crawl, all sections, $99 via Stripe
-- Agent pages served at `/agent-pages/<slug>` as self-contained HTML
-- Seed examples auto-created on startup for Stripe, Vercel, Notion, Slack
-- Promo code `FREE100` bypasses payment for testing
+- Free audit: crawl (httpx + BeautifulSoup) -> 10-rule analyzer -> saved `Assessment`
+- Paid report: Stripe checkout -> webhook or return page marks it paid -> background task in the API process -> `report_data` on the `Assessment`; the frontend polls `/optimization-status`
+- Sites that need JavaScript to render are detected, and the paid report is not offered for them
+
+## Deployment
+- Render deploys both services from `main`: `groundocs-web` (static site) and `groundocs-api` (Docker). Merging to `main` is a production deploy.
+- `agentreadiness-web` and `agentreadiness-api` on Render are an old duplicate pair. Do not use them.
+- The domain `groundocs.com` is registered at OVH, and its DNS is managed there.
+- Secrets live only in the Render dashboard. This repository is public: never commit keys or promo codes.
+- Promo codes come from `PROMO_FREE_CODES` and `PROMO_DISCOUNT_CODES` (comma-separated). Unset means none are accepted.
 
 ## Known Architecture Notes
-- Email validation mirrors server-side: requires `@` and `.`
-- Interval/timeout cleanup is in a `finally` block — don't regress this
-- Agent page HTML is stored in DB (survives Render redeploys)
-- Legacy assessment routes still exist but are not linked from homepage
+- Without a real `DATABASE_URL`, the API on Render falls back to SQLite on the container disk, which loses all audits and paid reports on restart. `/api/health` reports `database_storage: temporary` when that happens.
+- Reports run in-process, so a restart interrupts them. Startup marks interrupted reports `failed`, which gives the customer the retry button.
+- The Stripe webhook and the return page both confirm the same payment. `_claim_payment` ensures only one starts the report; keep it that way.
+- Page URLs are compared without `#fragments`, otherwise one page counts as many.
+- Clear the polling interval in `AssessmentResults.tsx` on unmount.
 
 ## Skill routing
 
@@ -68,8 +83,7 @@ The skill has specialized workflows that produce better results than ad-hoc answ
 
 Key routing rules:
 - Product ideas, "is this worth building", brainstorming → invoke office-hours
-- Bugs, errors, "why is this broken", 500 errors → invoke investigate
-- Ship, deploy, push, create PR → invoke ship
+- Ship, deploy, push, create PR → invoke gstack-ship
 - QA, test the site, find bugs → invoke qa
 - Code review, check my diff → invoke review
 - Update docs after shipping → invoke document-release

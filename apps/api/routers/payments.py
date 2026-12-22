@@ -11,7 +11,7 @@ from fastapi import APIRouter, HTTPException, Request, Header, Depends, Backgrou
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from typing import Optional
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 import stripe
 import logging
@@ -33,6 +33,26 @@ class CreateCheckoutRequest(BaseModel):
     assessment_id: str
     success_url: str
     cancel_url: str
+
+
+async def _claim_payment(db: AsyncSession, assessment_id: str, session_id: str) -> bool:
+    """Mark an assessment as paid. Returns True only for the first caller.
+
+    Stripe's webhook and the customer's return page both report the same payment.
+    The conditional UPDATE lets exactly one of them start the report.
+    """
+    result = await db.execute(
+        update(Assessment)
+        .where(Assessment.id == assessment_id, Assessment.has_paid.is_not(True))
+        .values(
+            has_paid=True,
+            paid_plan="audit_report",
+            stripe_session_id=session_id,
+            optimization_status="queued",
+        )
+    )
+    await db.commit()  # Commit BEFORE the background task starts
+    return result.rowcount == 1
 
 
 @router.post("/create-checkout")
@@ -137,20 +157,13 @@ async def verify_payment(
                 )
                 assessment = result.scalar_one_or_none()
                 if assessment:
-                    assessment.has_paid = True
-                    assessment.paid_plan = "audit_report"
-                    assessment.stripe_session_id = session_id
-                    assessment.optimization_status = "queued"
-                    await db.commit()  # Commit BEFORE background task starts
-
-                    logger.info(f"Payment verified for {assessment_id}, triggering report generation")
-
-                    # Trigger report generation in background
-                    background_tasks.add_task(
-                        _run_report_pipeline,
-                        assessment_id,
-                        assessment.url,
-                    )
+                    if await _claim_payment(db, assessment_id, session_id):
+                        logger.info(f"Payment verified for {assessment_id}, triggering report generation")
+                        background_tasks.add_task(
+                            _run_report_pipeline,
+                            assessment_id,
+                            assessment.url,
+                        )
                 else:
                     logger.error(f"Assessment {assessment_id} not found during payment verify")
 
@@ -201,13 +214,7 @@ async def stripe_webhook(
                 select(Assessment).where(Assessment.id == assessment_id)
             )
             assessment = result.scalar_one_or_none()
-            if assessment and not assessment.has_paid:
-                assessment.has_paid = True
-                assessment.paid_plan = "audit_report"
-                assessment.stripe_session_id = session.get("id")
-                assessment.optimization_status = "queued"
-                await db.commit()  # Commit BEFORE background task starts
-
+            if assessment and await _claim_payment(db, assessment_id, session.get("id")):
                 background_tasks.add_task(
                     _run_report_pipeline,
                     assessment_id,

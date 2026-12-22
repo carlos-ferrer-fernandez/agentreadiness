@@ -48,7 +48,7 @@ async def test_user(db_session: AsyncSession):
         organization_id=org.id,
     )
     db_session.add(user)
-    await db_session.flush()
+    await db_session.commit()  # The app reads through its own session
     await db_session.refresh(user)
     return user
 

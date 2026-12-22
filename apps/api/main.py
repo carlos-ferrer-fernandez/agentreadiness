@@ -9,13 +9,13 @@ from fastapi import FastAPI, HTTPException, Depends
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, HTMLResponse
 from contextlib import asynccontextmanager
-from sqlalchemy import select
+from sqlalchemy import select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 import logging
 
 from config import get_settings
-from database import init_db, close_db, get_db
-from models import AgentPage, DocPackage
+from database import init_db, close_db, get_db, _use_sqlite
+from models import AgentPage, Assessment, DocPackage
 from routers import sites, analyses, queries, recommendations, auth, payments, optimizer, assessments, contact, viewer
 from routers import agent_pages
 from routers import packages
@@ -44,6 +44,13 @@ async def lifespan(app: FastAPI):
     async with async_session_factory() as db:
         await seed_example_pages(db)
         await seed_example_packages(db)
+        # Reports run in-process, so a restart kills them. Mark them failed so the
+        # customer sees the retry button instead of a progress bar that never ends.
+        await db.execute(
+            update(Assessment)
+            .where(Assessment.optimization_status.in_(("queued", "running")))
+            .values(optimization_status="failed", optimization_error="Interrupted by a server restart")
+        )
         await db.commit()
     await seed_audit_examples()
     logger.info("Example agent pages, packages, and audit examples seeded")
@@ -157,18 +164,28 @@ async def serve_package_overview(slug: str, db: AsyncSession = Depends(get_db)):
 
 
 @app.get("/api/health")
-async def health_check():
-    """Health check endpoint."""
-    return {
-        "status": "healthy",
+async def health_check(db: AsyncSession = Depends(get_db)):
+    """Health check endpoint. Returns 503 when the database is unreachable."""
+    try:
+        await db.execute(text("SELECT 1"))
+        db_up = True
+    except Exception as e:
+        logger.error(f"Health check: database unreachable: {e}")
+        db_up = False
+
+    body = {
+        "status": "healthy" if db_up else "unhealthy",
         "version": settings.app_version,
         "services": {
             "api": "up",
-            "database": "up",
+            "database": "up" if db_up else "down",
+            # "temporary" = SQLite on the container disk, wiped on every restart
+            "database_storage": "temporary" if _use_sqlite else "persistent",
             "stripe": "configured" if settings.stripe_secret_key else "not configured",
             "openai": "configured" if settings.openai_api_key else "not configured",
         },
     }
+    return JSONResponse(content=body, status_code=200 if db_up else 503)
 
 
 @app.get("/api")

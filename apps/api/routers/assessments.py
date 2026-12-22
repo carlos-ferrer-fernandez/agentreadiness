@@ -179,24 +179,21 @@ async def verify_promo_code(
     background_tasks: BackgroundTasks,
     db: AsyncSession = Depends(get_db),
 ):
-    """Verify a promo code and reduce price to €1 for testing.
+    """Apply a promo code: free codes skip Stripe, discount codes set the price to €1.
 
-    Instead of bypassing Stripe, promo codes set the price to €1
-    so the full payment + optimization pipeline is always tested.
+    Valid codes come from PROMO_FREE_CODES and PROMO_DISCOUNT_CODES.
     """
     result = await db.execute(select(Assessment).where(Assessment.id == assessment_id))
     assessment = result.scalar_one_or_none()
     if not assessment:
         raise HTTPException(status_code=404, detail="Assessment not found")
 
-    FREE_CODES = {"FREE100"}
-    DISCOUNT_CODES = {"AGENT2025", "LAUNCH2025", "BETA2025"}
-    code = request.code.upper()
+    is_free = settings.is_free_code(request.code)
 
-    if code not in FREE_CODES and code not in DISCOUNT_CODES:
+    if not is_free and not settings.is_discount_code(request.code):
         raise HTTPException(status_code=400, detail="Invalid promo code")
 
-    if code in FREE_CODES:
+    if is_free:
         # 100% off — bypass Stripe entirely, trigger report generation now
         from datetime import datetime, timezone
         assessment.has_paid = True

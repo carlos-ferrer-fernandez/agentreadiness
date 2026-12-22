@@ -8,7 +8,7 @@ import asyncio
 import logging
 from typing import List, Optional, Dict, Any
 from dataclasses import dataclass
-from urllib.parse import urljoin, urlparse
+from urllib.parse import urldefrag, urljoin, urlparse
 import xml.etree.ElementTree as ET
 
 import re
@@ -78,7 +78,8 @@ class DocumentationCrawler:
         respect_robots_txt: bool = True,
         delay: float = 1.0,
     ):
-        self.start_url = start_url
+        # Fragments (#section) point inside a page, so they never identify a new one
+        self.start_url = urldefrag(start_url).url
         self.max_pages = max_pages
         self.respect_robots_txt = respect_robots_txt
         self.delay = delay
@@ -199,6 +200,7 @@ class DocumentationCrawler:
         seen = set()
         unique = []
         for u in urls:
+            u = urldefrag(u).url
             if u not in seen and self._is_valid_path(u):
                 seen.add(u)
                 unique.append(u)
@@ -349,9 +351,13 @@ class DocumentationCrawler:
             
             for a_tag in soup.find_all('a', href=True):
                 href = a_tag['href']
-                full_url = urljoin(url, href)
-                
-                if self._is_same_domain(full_url) and self._is_valid_path(full_url):
+                full_url = urldefrag(urljoin(url, href)).url
+
+                if (
+                    full_url not in links
+                    and self._is_same_domain(full_url)
+                    and self._is_valid_path(full_url)
+                ):
                     links.append(full_url)
                 
                 if len(links) >= max_links:

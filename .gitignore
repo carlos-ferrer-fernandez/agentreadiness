@@ -46,3 +46,6 @@ postgres_data/
 redis_data/
 .claude/
 .gstack/
+
+# SQLite file left by the API tests
+file::memory:*
