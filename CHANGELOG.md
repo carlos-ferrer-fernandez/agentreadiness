@@ -19,6 +19,7 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The crawler counted links to sections of one page (`/guide/#install`) as separate pages, so some audits scored a single page many times. Each page now counts once.
 - Reloading the payment confirmation page started the paid report again. Each payment now starts one report.
 - A server restart left paid reports stuck in progress. They are now marked as failed, so the customer can retry.
+- The API crashed at startup with the `postgresql://` URL that Render provides. That format now works in `DATABASE_URL`.
 - `/api/health` always said the database was up. It now checks, returns 503 when the database is down, and shows whether storage is persistent.
 
 ### Changed

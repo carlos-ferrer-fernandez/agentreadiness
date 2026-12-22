@@ -5,6 +5,7 @@ import pytest
 from sqlalchemy.ext.asyncio import async_sessionmaker, AsyncSession
 
 from config import Settings
+from database import to_async_url
 from models import Assessment
 from routers import assessments, payments
 from services.crawler.crawler import DocumentationCrawler
@@ -110,3 +111,14 @@ async def test_health_reports_storage(client):
     services = (await client.get("/api/health")).json()["services"]
     assert services["database"] == "up"
     assert services["database_storage"] in ("persistent", "temporary")
+
+
+@pytest.mark.parametrize("given, expected", [
+    ("postgres://u:p@host/db", "postgresql+asyncpg://u:p@host/db"),
+    ("postgresql://u:p@host/db", "postgresql+asyncpg://u:p@host/db"),
+    ("postgresql://u:p@host/db?sslmode=require", "postgresql+asyncpg://u:p@host/db?ssl=require"),
+    ("postgresql+asyncpg://u:p@host/db", "postgresql+asyncpg://u:p@host/db"),
+    ("sqlite+aiosqlite:///./x.db", "sqlite+aiosqlite:///./x.db"),
+])
+def test_provider_database_urls_work(given, expected):
+    assert to_async_url(given) == expected
